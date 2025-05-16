@@ -1,0 +1,2 @@
+from .output_data_location import OutputDataLocationResource
+from .taxonomic_data_location import TaxonomicDataLocationResource

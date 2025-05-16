@@ -5,7 +5,7 @@ from ..partitions import batch_partitions
 from .merged_taxonomic_data import merged_taxonomic_data
 
 
-@asset(partitions_def=batch_partitions)
+@asset(partitions_def=batch_partitions, io_manager_key="batch_csv_io_manager")
 def filtered_species_data(context, merged_taxonomic_data):
     """
     Filter merged taxonomic data for species-level results with quality and metadata criteria.

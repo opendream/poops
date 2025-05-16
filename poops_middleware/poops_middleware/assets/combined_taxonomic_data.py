@@ -8,7 +8,11 @@ from dagster import AssetExecutionContext, AssetMaterialization, MetadataValue, 
 from ..partitions import batch_partitions
 
 
-@asset(partitions_def=batch_partitions, config_schema={"directory_path": str})
+@asset(
+    partitions_def=batch_partitions,
+    config_schema={"directory_path": str},
+    io_manager_key="batch_csv_io_manager",
+)
 def combined_taxonomic_data(context: AssetExecutionContext):
     directory_path = context.op_config["directory_path"]
     batch_id = context.partition_key
