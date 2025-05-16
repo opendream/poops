@@ -3,7 +3,7 @@ import re
 
 from dagster import RunRequest, SensorResult, sensor
 
-from ..taxonomic_data_jobs import taxonomic_data_integration_job
+from ..jobs.taxonomic_data_jobs import taxonomic_data_integration_job
 from ..resources.taxonomic_data_location import TaxonomicDataLocationResource
 
 
@@ -12,7 +12,9 @@ from ..resources.taxonomic_data_location import TaxonomicDataLocationResource
     job=taxonomic_data_integration_job,
     minimum_interval_seconds=60,  # Check every minute, adjust as needed
 )
-def taxonomic_sampling_detector(context, taxonomic_data_location: TaxonomicDataLocationResource):
+def taxonomic_sampling_detector(
+    context, taxonomic_data_location: TaxonomicDataLocationResource
+):
     """
     Sensor that monitors a directory for new subdirectories matching the pattern SamplingYYMMDD
     and triggers a job to process taxonomic CSV files in those directories.
@@ -65,7 +67,11 @@ def taxonomic_sampling_detector(context, taxonomic_data_location: TaxonomicDataL
             RunRequest(
                 run_key=f"taxonomic_dir_{dir_name}",
                 run_config={
-                    "ops": {"integrate_taxonomic_csvs": {"config": {"directory_path": dir_path}}}
+                    "ops": {
+                        "combined_taxonomic_data": {
+                            "config": {"directory_path": dir_path}
+                        }
+                    }
                 },
                 tags={"taxonomic_sampling_directory": dir_name},
             )
