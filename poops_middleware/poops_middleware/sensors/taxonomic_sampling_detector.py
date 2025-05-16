@@ -4,6 +4,7 @@ import re
 from dagster import RunRequest, SensorResult, sensor
 
 from ..jobs.taxonomic_data_jobs import taxonomic_data_integration_job
+from ..partitions import batch_partitions
 from ..resources.taxonomic_data_location import TaxonomicDataLocationResource
 
 
@@ -30,7 +31,7 @@ def taxonomic_sampling_detector(
         )
 
     # Pattern for sampling directories: SamplingYYMMDD
-    pattern = re.compile(r"^Sampling(\d{6})$")
+    pattern = re.compile(r"^Sampling(\d{6,})$")
 
     # Find all directories matching the pattern
     sampling_dirs = []
@@ -50,6 +51,14 @@ def taxonomic_sampling_detector(
     last_processed = context.cursor or ""
     context.log.info(f"Last processed directory: {last_processed or 'None'}")
 
+    # Get known batch partitions
+    known_batches = context.instance.get_dynamic_partitions("batch")
+    new_batches = set(sampling_dirs) - set(known_batches)
+
+    # Register new batch directories as dynamic partitions
+    if new_batches:
+        context.instance.add_dynamic_partitions("batch", list(new_batches))
+
     # Find the next directory to process
     run_requests = []
     next_cursor = last_processed
@@ -59,26 +68,29 @@ def taxonomic_sampling_detector(
         if dir_name <= last_processed:
             continue
 
-        dir_path = os.path.join(monitoring_dir, dir_name)
-        context.log.info(f"Found new taxonomic sampling directory: {dir_name}")
+        # Only trigger a run if this batch is new (not already processed as a partition)
+        if dir_name not in known_batches:
+            dir_path = os.path.join(monitoring_dir, dir_name)
+            context.log.info(f"Found new taxonomic sampling directory: {dir_name}")
 
-        # Create a run request for this directory
-        run_requests.append(
-            RunRequest(
-                run_key=f"taxonomic_dir_{dir_name}",
-                run_config={
-                    "ops": {
-                        "combined_taxonomic_data": {
-                            "config": {"directory_path": dir_path}
+            # Create a run request for this directory
+            run_requests.append(
+                RunRequest(
+                    run_key=f"taxonomic_dir_{dir_name}",
+                    partition_key=dir_name,
+                    run_config={
+                        "ops": {
+                            "combined_taxonomic_data": {
+                                "config": {"directory_path": dir_path}
+                            }
                         }
-                    }
-                },
-                tags={"taxonomic_sampling_directory": dir_name},
+                    },
+                    tags={"taxonomic_sampling_directory": dir_name},
+                )
             )
-        )
 
-        # Update next cursor to this directory
-        next_cursor = dir_name
+            # Update next cursor to this directory
+            next_cursor = dir_name
 
     # If we found new directories to process, update the cursor
     if run_requests:

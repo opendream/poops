@@ -1,11 +1,12 @@
 import pandas as pd
 from dagster import asset
 
+from ..partitions import batch_partitions
 from .combined_taxonomic_data import combined_taxonomic_data
 
 
-@asset
-def merged_taxonomic_data(combined_taxonomic_data):
+@asset(partitions_def=batch_partitions)
+def merged_taxonomic_data(context, combined_taxonomic_data):
     """
     Merge combined taxonomic data with sample metadata.
     """

@@ -1,11 +1,12 @@
 import pandas as pd
 from dagster import asset
 
+from ..partitions import batch_partitions
 from .merged_taxonomic_data import merged_taxonomic_data
 
 
-@asset
-def filtered_species_data(merged_taxonomic_data):
+@asset(partitions_def=batch_partitions)
+def filtered_species_data(context, merged_taxonomic_data):
     """
     Filter merged taxonomic data for species-level results with quality and metadata criteria.
     """

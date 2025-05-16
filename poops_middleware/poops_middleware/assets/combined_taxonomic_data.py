@@ -3,13 +3,16 @@ import os
 from pathlib import Path
 
 import pandas as pd
-from dagster import AssetMaterialization, MetadataValue, asset
+from dagster import AssetExecutionContext, AssetMaterialization, MetadataValue, asset
+
+from ..partitions import batch_partitions
 
 
-@asset(config_schema={"directory_path": str})
-def combined_taxonomic_data(context):
+@asset(partitions_def=batch_partitions, config_schema={"directory_path": str})
+def combined_taxonomic_data(context: AssetExecutionContext):
     directory_path = context.op_config["directory_path"]
-    context.log.info(f"Processing taxonomic CSVs in directory: {directory_path}")
+    batch_id = context.partition_key
+    context.log.info(f"Processing batch {batch_id} in directory: {directory_path}")
 
     csv_files = glob.glob(os.path.join(directory_path, "*.csv"))
     context.log.info(f"Found {len(csv_files)} CSV files")
