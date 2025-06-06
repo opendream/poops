@@ -17,7 +17,21 @@
             </Attribute>
           </value>
         </entry>
+        <entry key="/output/Sampling000001/known_pathogen_asset.csv">
+          <value>
+            <Attribute>
+              <option name="separator" value="," />
+            </Attribute>
+          </value>
+        </entry>
         <entry key="/output/Sampling000001/merged_taxonomic_data.csv">
+          <value>
+            <Attribute>
+              <option name="separator" value="," />
+            </Attribute>
+          </value>
+        </entry>
+        <entry key="/output/Sampling000001/unknown_pathogen_asset.csv">
           <value>
             <Attribute>
               <option name="separator" value="," />
