@@ -7,6 +7,7 @@ from poops_middleware.assets.virus_host_database import (
     virus_host_filtered_data,
     virus_host_lookup,
 )
+from poops_middleware.assets.pathogen_classifier import pathogen_classifier_asset
 from poops_middleware.io_managers import BatchCSVIOManager
 from poops_middleware.jobs import taxonomic_data_integration_job, virus_host_data_job
 from poops_middleware.resources import (
@@ -15,7 +16,7 @@ from poops_middleware.resources import (
 )
 from poops_middleware.sensors import taxonomic_sampling_detector
 
-# Combine all assets including virus-host database assets
+# Combine all assets including virus-host database and pathogen classifier assets
 virus_host_assets = [
     virus_host_raw_data,
     virus_host_processed_data,
@@ -23,8 +24,12 @@ virus_host_assets = [
     virus_host_lookup,
 ]
 
+pathogen_assets = [
+    pathogen_classifier_asset,
+]
+
 defs = Definitions(
-    assets=all_assets + virus_host_assets,
+    assets=all_assets + virus_host_assets + pathogen_assets,
     jobs=[taxonomic_data_integration_job, virus_host_data_job],
     sensors=[taxonomic_sampling_detector],
     resources={
