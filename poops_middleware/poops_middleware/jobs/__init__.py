@@ -1,1 +1,2 @@
 from .taxonomic_data_jobs import taxonomic_data_integration_job
+from .virus_host_data_job import virus_host_data_job

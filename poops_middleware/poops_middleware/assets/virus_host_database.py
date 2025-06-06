@@ -1,65 +1,63 @@
 import pandas as pd
+import requests
+from io import StringIO
 from dagster import asset, AssetExecutionContext
-from ..resources.postgres_resource import PostgreSQLResource
 
 
 @asset(
-    description="Load virus-host raw data from PostgreSQL database",
-    compute_kind="sql",
-    io_manager_key="postgres_io_manager"
+    description="Download and load virus-host raw data from virushostdb",
+    compute_kind="pandas"
 )
-def virus_host_raw_data(
-    context: AssetExecutionContext,
-    postgres: PostgreSQLResource
-) -> pd.DataFrame:
+def virus_host_raw_data(context: AssetExecutionContext) -> pd.DataFrame:
     """
-    Load raw virus-host data from the PostgreSQL database.
+    Download raw virus-host data directly from the virushostdb source.
     
     Args:
         context: Dagster asset execution context
-        postgres: PostgreSQL resource for database connections
         
     Returns:
         DataFrame containing raw virus-host data
     """
-    query = """
-    SELECT 
-        virus_tax_id,
-        virus_name,
-        virus_lineage,
-        refseq_id,
-        kegg_genome,
-        kegg_disease,
-        disease,
-        host_tax_id,
-        host_name,
-        host_lineage,
-        pmid,
-        evidence,
-        sample_type,
-        source_organism,
-        created_at,
-        updated_at
-    FROM virus_host_raw
-    WHERE virus_tax_id IS NOT NULL 
-      AND host_tax_id IS NOT NULL
-    ORDER BY virus_tax_id, host_tax_id
-    """
+    url = "https://www.genome.jp/ftp/db/virushostdb/virushostdb.daily.tsv"
     
-    with postgres.get_engine() as engine:
-        df = pd.read_sql(query, engine)
+    context.log.info(f"Downloading virus-host database from {url}")
     
-    context.log.info(f"Loaded {len(df)} virus-host records from database")
-    context.log.info(f"Unique viruses: {df['virus_tax_id'].nunique()}")
-    context.log.info(f"Unique hosts: {df['host_tax_id'].nunique()}")
-    
-    return df
+    try:
+        response = requests.get(url, timeout=300)
+        response.raise_for_status()
+        
+        # Read TSV data
+        df = pd.read_csv(StringIO(response.text), sep='\t', low_memory=False)
+        
+        context.log.info(f"Downloaded {len(df)} virus-host records")
+        context.log.info(f"Columns: {df.columns.tolist()}")
+        
+        # Clean column names (replace spaces with underscores)
+        df.columns = df.columns.str.replace(' ', '_').str.lower()
+        
+        # Remove rows with missing critical data
+        initial_count = len(df)
+        df = df.dropna(subset=['virus_tax_id', 'host_tax_id'])
+        context.log.info(f"Removed {initial_count - len(df)} rows with missing tax IDs")
+        
+        # Convert tax IDs to string for consistency
+        df['virus_tax_id'] = df['virus_tax_id'].astype(str).str.strip()
+        df['host_tax_id'] = df['host_tax_id'].astype(str).str.strip()
+        
+        context.log.info(f"Final dataset: {len(df)} records")
+        context.log.info(f"Unique viruses: {df['virus_tax_id'].nunique()}")
+        context.log.info(f"Unique hosts: {df['host_tax_id'].nunique()}")
+        
+        return df
+        
+    except Exception as e:
+        context.log.error(f"Failed to download virus-host data: {str(e)}")
+        raise
 
 
 @asset(
     description="Process and clean virus-host data for downstream analysis",
-    compute_kind="pandas",
-    io_manager_key="postgres_io_manager"
+    compute_kind="pandas"
 )
 def virus_host_processed_data(
     context: AssetExecutionContext,
@@ -118,8 +116,7 @@ def virus_host_processed_data(
 
 @asset(
     description="Filter virus-host data for specific target host species",
-    compute_kind="pandas",
-    io_manager_key="postgres_io_manager"
+    compute_kind="pandas"
 )
 def virus_host_filtered_data(
     context: AssetExecutionContext,
@@ -165,8 +162,7 @@ def virus_host_filtered_data(
 
 @asset(
     description="Create virus-host lookup table with aggregated host information",
-    compute_kind="pandas",
-    io_manager_key="postgres_io_manager"
+    compute_kind="pandas"
 )
 def virus_host_lookup(
     context: AssetExecutionContext,
