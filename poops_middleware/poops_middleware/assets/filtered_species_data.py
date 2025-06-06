@@ -18,7 +18,7 @@ def filtered_species_data(context, merged_taxonomic_data):
             | (merged_taxonomic_data["nt_count"] >= 3)
         )
         & (merged_taxonomic_data["nt_alignment_length"] > 50)
-        & (merged_taxonomic_data["is_phage"] == "false")
+        & (merged_taxonomic_data["is_phage"] == False)
         & (~merged_taxonomic_data["base_sample"].isna())
     ]
     return species_data
