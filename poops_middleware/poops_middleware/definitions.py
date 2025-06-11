@@ -1,17 +1,21 @@
 from dagster import Definitions
 
 from poops_middleware.assets import all_assets
-from poops_middleware.assets.virus_host_database import (
-    virus_host_raw_data,
-    virus_host_processed_data,
-    virus_host_filtered_data,
-    virus_host_lookup,
+from poops_middleware.assets.pathogen_classification_llm import (
+    pathogen_classification_llm,
 )
 from poops_middleware.assets.pathogen_classifier import pathogen_classifier_asset
 from poops_middleware.assets.positive_detection_asset import positive_detection_asset
+from poops_middleware.assets.virus_host_database import (
+    virus_host_filtered_data,
+    virus_host_lookup,
+    virus_host_processed_data,
+    virus_host_raw_data,
+)
 from poops_middleware.io_managers import BatchCSVIOManager
 from poops_middleware.jobs import taxonomic_data_integration_job, virus_host_data_job
 from poops_middleware.resources import (
+    OpenAIResource,
     OutputDataLocationResource,
     TaxonomicDataLocationResource,
 )
@@ -28,6 +32,7 @@ virus_host_assets = [
 pathogen_assets = [
     pathogen_classifier_asset,
     positive_detection_asset,
+    pathogen_classification_llm,
 ]
 
 defs = Definitions(
@@ -40,5 +45,6 @@ defs = Definitions(
         "batch_csv_io_manager": BatchCSVIOManager(
             output_resource={"_type": "output_data_location"}
         ),
+        "openai_client": OpenAIResource.configure_at_launch(),
     },
 )

@@ -1,2 +1,3 @@
+from .openai_resource import OpenAIResource
 from .output_data_location import OutputDataLocationResource
 from .taxonomic_data_location import TaxonomicDataLocationResource

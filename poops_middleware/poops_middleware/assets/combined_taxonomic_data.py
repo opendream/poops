@@ -19,6 +19,9 @@ def combined_taxonomic_data(context: AssetExecutionContext):
     context.log.info(f"Processing batch {batch_id} in directory: {directory_path}")
 
     csv_files = glob.glob(os.path.join(directory_path, "*.csv"))
+    # should skip this name `sequencing_summary_metrics`
+    csv_files = [f for f in csv_files if "sequencing_summary_metrics.csv" not in f]
+
     context.log.info(f"Found {len(csv_files)} CSV files")
 
     if not csv_files:

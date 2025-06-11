@@ -9,6 +9,7 @@ This is the `poops_middleware` project, a Dagster-based data pipeline that proce
 ## Development Commands
 
 ### Setup and Running
+
 ```bash
 # Install dependencies
 poetry install
@@ -22,6 +23,7 @@ poetry run dagster dev
 ```
 
 ### Common Development Tasks
+
 ```bash
 # Run Dagster with specific configuration
 poetry run dagster dev -w workspace.yaml
@@ -40,11 +42,12 @@ poetry run dagster asset materialize -a combined_taxonomic_data
 1. **Partitioning Strategy**: Uses batch partitions (`batch_partitions`) where each batch corresponds to a sampling directory (e.g., `Sampling000002`).
 
 2. **Asset Pipeline**:
+
    - `combined_taxonomic_data`: Reads all CSV files from a batch directory, combines them with sample names
-   - `merged_taxonomic_data`: Merges with metadata (base sample, library prep method)
    - `filtered_species_data`: Filters for high-quality, species-level results
 
 3. **Custom IO Manager**: `BatchCSVIOManager` handles partitioned CSV file storage:
+
    - Input: `samples/SamplingYYMMDD/*.csv`
    - Output: `processed_samples/SamplingYYMMDD/{asset_name}.csv`
 
@@ -57,6 +60,7 @@ poetry run dagster asset materialize -a combined_taxonomic_data
 - Both use `configure_at_launch()` for runtime configuration
 
 ### Directory Structure
+
 ```
 samples/                    # Input directory (SAMPLING_MONITORING_DIR)
   Sampling000002/
@@ -74,12 +78,14 @@ processed_samples/          # Output directory (SAMPLING_OUTPUT_DIR)
 
 1. **Partitioned Assets**: All assets use `partitions_def=batch_partitions` and `io_manager_key="batch_csv_io_manager"`
 
-2. **Sensor Logic**: 
+2. **Sensor Logic**:
+
    - Uses cursor to track processed directories
    - Dynamically adds new partitions when detected
    - Triggers job with specific partition key
 
 3. **Data Processing**:
+
    - Handles both regular samples (e.g., `S2.csv`) and metadata samples (e.g., `S2_M.csv`)
    - Filters based on: min 5 reads, min 50bp alignment, excludes phages, requires metadata
 
@@ -88,6 +94,7 @@ processed_samples/          # Output directory (SAMPLING_OUTPUT_DIR)
 ## Testing Considerations
 
 Currently no formal test suite exists. When testing:
+
 - Use sample data in the `samples/` directory
 - Monitor Dagster UI for asset materialization status
 - Check output in `processed_samples/` directory

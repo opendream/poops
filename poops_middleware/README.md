@@ -79,9 +79,7 @@ The output of this pipeline is a processed taxonomic classification report ready
 
 - **sequencing_summary_metrics**: Loads sequencing quality control metrics from CZID's `sequencing_summary_metrics.csv` file. This includes total reads, water control status, and other QC metrics used for filtering low-quality samples.
 
-- **merged_taxonomic_data**: Merges the combined taxonomic data with sample metadata (such as base sample and library preparation method). This enriches the data for downstream filtering and analysis.
-
-- **filtered_species_data**: Filters the merged taxonomic data to retain only high-quality, virus species-level results. It applies quality control filters (minimum 1M total reads, excludes water controls) and taxonomic filters (viruses only, species-level, non-phage). Samples without metadata are also excluded.
+- **filtered_species_data**: Filters the combined taxonomic data by merging it with sequencing QC metrics to retain only high-quality, species-level results. It applies quality control filters (minimum 1M total reads, excludes water controls) and taxonomic filters (species-level, non-phage, minimum alignment criteria). Features fallback filtering when QC metrics are unavailable.
 
 #### Virus-Host Reference Database
 - **virus_host_raw_data**: Downloads and loads raw virus-host association data from virushostdb
@@ -134,34 +132,33 @@ graph TD
     A[Sampling Directory<br/>CSV Files + QC Metrics] --> B[combined_taxonomic_data]
     A --> C[sequencing_summary_metrics]
     
-    B --> D[merged_taxonomic_data]
-    C --> E[filtered_species_data]
-    D --> E
+    B --> D[filtered_species_data]
+    C --> D
     
-    E --> F[pathogen_classifier]
-    K --> F
+    D --> E[pathogen_classifier]
+    J --> E
     
-    G[virushostdb.genome.jp] --> H[virus_host_raw_data]
-    H --> I[virus_host_processed_data]
-    I --> J[virus_host_filtered_data]
-    J --> K[virus_host_lookup]
+    F[virushostdb.genome.jp] --> G[virus_host_raw_data]
+    G --> H[virus_host_processed_data]
+    H --> I[virus_host_filtered_data]
+    I --> J[virus_host_lookup]
     
-    F --> L[known_pathogen_asset]
-    F --> M[unknown_pathogen_asset]
-    L --> N[positive_detection_asset]
-    N --> O[pathogen_classification_llm]
-    L --> O
+    E --> K[known_pathogen_asset]
+    E --> L[unknown_pathogen_asset]
+    K --> M[positive_detection_asset]
+    M --> N[pathogen_classification_llm]
+    K --> N
     
     style A fill:#f9f,stroke:#333,stroke-width:2px
+    style K fill:#9f9,stroke:#333,stroke-width:2px
     style L fill:#9f9,stroke:#333,stroke-width:2px
     style M fill:#9f9,stroke:#333,stroke-width:2px
-    style N fill:#9f9,stroke:#333,stroke-width:2px
-    style O fill:#9ff,stroke:#333,stroke-width:2px
+    style N fill:#9ff,stroke:#333,stroke-width:2px
 ```
 
-1. **Data Ingestion**: Raw CZID exports are combined and enriched with metadata
-2. **Quality Control**: Sequencing metrics are loaded to identify high-quality samples
-3. **Quality Filtering**: Virus species-level results are filtered using QC metrics and taxonomic criteria
+1. **Data Ingestion**: Raw CZID exports are combined with sample names for traceability
+2. **Quality Control**: Sequencing metrics are loaded to identify high-quality samples  
+3. **Quality Filtering**: Combined taxonomic data is filtered using QC metrics and taxonomic criteria (species-level, non-phage, minimum alignment)
 4. **Reference Integration**: Virus-host database provides pathogen context
 5. **Pathogen Classification**: Species are classified as known or unknown pathogens
 6. **Positive Detection**: Known pathogens are further filtered by inclusion criteria to identify positive detections

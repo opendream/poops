@@ -82,7 +82,10 @@ def taxonomic_sampling_detector(
                         "ops": {
                             "combined_taxonomic_data": {
                                 "config": {"directory_path": dir_path}
-                            }
+                            },
+                            "sequencing_summary_metrics": {
+                                "config": {"directory_path": dir_path}
+                            },
                         }
                     },
                     tags={"taxonomic_sampling_directory": dir_name},

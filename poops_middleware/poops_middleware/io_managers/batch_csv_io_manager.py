@@ -1,4 +1,5 @@
 import os
+from typing import Union
 
 import pandas as pd
 from dagster import ConfigurableIOManager, InputContext, OutputContext
@@ -14,7 +15,7 @@ class BatchCSVIOManager(ConfigurableIOManager):
 
     output_resource: OutputDataLocationResource
 
-    def _get_path(self, context: OutputContext | InputContext) -> str:
+    def _get_path(self, context: Union[OutputContext, InputContext]) -> str:
         partition_key = context.asset_partition_key
         asset_name = context.asset_key.path[-1]
         base_dir = self.output_resource.output_dir
