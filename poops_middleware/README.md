@@ -32,6 +32,7 @@ The output of this pipeline is a processed taxonomic classification report ready
    The `.env` file is required to configure environment variables:
    - `SAMPLING_MONITORING_DIR`: Directory containing your sampling data
    - `SAMPLING_OUTPUT_DIR`: Directory for processed output
+   - `OPENAI_API_KEY`: OpenAI API key for pathogen classification (optional)
 
    ### Expected Structure for `SAMPLING_MONITORING_DIR`
 
@@ -98,6 +99,13 @@ The output of this pipeline is a processed taxonomic classification report ready
   - Adds decision (1=positive), confidence (H=high), and source metadata
   - Outputs: sample_name, base_sample, tax_id, name, category, decision, confidence, source
 
+- **pathogen_classification_llm**: Uses OpenAI GPT-4 to analyze positive pathogen detections
+  - Evaluates each detection to determine if it's a true positive, false positive, or ambiguous
+  - Considers sequencing metrics, alignment quality, and contextual metadata
+  - Processes detections in batches of 10 to minimize API calls
+  - Provides confidence scores, risk assessment, and actionable recommendations
+  - Outputs include: final_call, detection confidence scores, risk level, and rationale
+
 ### Sensor
 
 - **taxonomic_sampling_detector**: Monitors a configured directory for new subdirectories matching the pattern `SamplingYYMMDD`. When a new sampling directory is detected, it triggers the pipeline to process the taxonomic CSVs within. The sensor uses a cursor to ensure each directory is processed only once, enabling automated and incremental data ingestion.
@@ -141,11 +149,14 @@ graph TD
     F --> L[known_pathogen_asset]
     F --> M[unknown_pathogen_asset]
     L --> N[positive_detection_asset]
+    N --> O[pathogen_classification_llm]
+    L --> O
     
     style A fill:#f9f,stroke:#333,stroke-width:2px
     style L fill:#9f9,stroke:#333,stroke-width:2px
     style M fill:#9f9,stroke:#333,stroke-width:2px
     style N fill:#9f9,stroke:#333,stroke-width:2px
+    style O fill:#9ff,stroke:#333,stroke-width:2px
 ```
 
 1. **Data Ingestion**: Raw CZID exports are combined and enriched with metadata
@@ -154,6 +165,7 @@ graph TD
 4. **Reference Integration**: Virus-host database provides pathogen context
 5. **Pathogen Classification**: Species are classified as known or unknown pathogens
 6. **Positive Detection**: Known pathogens are further filtered by inclusion criteria to identify positive detections
-7. **Output**: Structured datasets ready for downstream analysis
+7. **LLM Analysis**: OpenAI GPT-4 evaluates positive detections to determine true/false positives with risk assessment
+8. **Output**: Structured datasets with actionable recommendations ready for downstream analysis
 
 These components work together to automate the ingestion, enrichment, and filtering of taxonomic classification data, making the pipeline robust and ready for downstream applications.

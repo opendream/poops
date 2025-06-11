@@ -1,0 +1,121 @@
+# 🧬 Prompt Title:
+**Structured Assessment of Viral Pathogen Detections in Metagenomic Sequencing Data**
+
+---
+
+## 📄 Context:
+
+You are a genomic epidemiologist analyzing metagenomic sequencing results from a public health surveillance pipeline. The upstream processes—including quality control, host read removal, and taxonomic classification—have been completed.
+
+Your task is to evaluate each detected viral taxon to determine whether it represents a true positive detection of a pathogen of concern. This assessment should consider sequencing metrics, contamination controls, and contextual metadata.
+
+---
+
+## 🔢 Inputs for Each Detected Viral Taxon:
+
+- **Taxonomic Assignment**: Species/genus level identification  
+- **NT Read Count**: Number of NT reads assigned to the taxon
+- **NT RPM**: Number of NT reads per million assigned to the taxon 
+- **NT Contigs**: Number of NT contigs assigned to the taxon
+- **NR Read Count**: Number of NR reads assigned to the taxon
+- **NR RPM**: Number of NR reads per million assigned to the taxon 
+- **NR Contigs**: Number of NR contigs assigned to the taxon
+- **Z Score**: Likelihood that classification is present in sample compared to background model generated from water controls.  
+- **Read Mapping Quality Metrics**: Percentage identity, alignment length  
+- **Coverage Statistics**: Breadth and depth of genome coverage  
+- **Reference Database Used**: e.g., RefSeq, NCBI NT, Kraken2  
+- **Presence in Negative Controls**: Detection in no-template controls (NTCs) or known contaminants  
+- **Contextual Metadata**: Sample type, collection location, host species, and timepoint  
+- **Presence of Virulence or AMR Genes**: If identified  
+- **Prior Probability or Background Prevalence**: Known prevalence in the region or host  
+
+---
+
+## 🎯 Objective:
+
+For each viral taxon, determine whether it represents a **true positive detection** of a **pathogen of concern**. Provide a structured explanation and a final classification: `"True Positive"`, `"False Positive"`, or `"Ambiguous"`.
+
+---
+
+## 🧭 Decision Criteria:
+
+### 1. Contamination Assessment:
+- Is the virus detected in negative controls (NTCs)?
+- What is the Z Score value?
+- Is the virus a known laboratory contaminant or part of the normal flora?
+- Reference: Salter et al., 2014
+
+### 2. Detection Confidence:
+- **Read Support**:
+  - Minimum: ≥3 non-overlapping reads from distinct genomic regions or >= 1 RPM
+  - Reference: Miller et al., 2019
+- **Coverage**:
+  - Genome coverage breadth ≥10%
+  - Reference: Moustafa et al., 2017
+- **Alignment Quality**:
+  - Percent identity ≥95%
+  - Alignment length ≥50 bp
+
+### 3. Contextual Relevance:
+- Known to infect the host species?
+- Endemic or previously reported in the geographic location?
+- Consistent with sample type and timepoint?
+
+### 4. Genomic Features:
+- Presence of virulence factors or AMR genes?
+- Known plasmid/phage associations?
+
+---
+
+## 📊 Scoring Rubric:
+
+| **Criterion**             | **Score Range** | **Description**                                                                                      |
+|---------------------------|-----------------|------------------------------------------------------------------------------------------------------|
+| Detection Confidence      | 0–5             | Based on read count, coverage, and alignment quality                                                 |
+| Pathogenic Potential      | 0–5             | Based on known virulence genes, AMR genes, and known disease associations                            |
+| Contamination Likelihood  | 0–5             | Based on presence in controls and/or known reagent contaminants                                      |
+| Contextual Relevance      | 0–5             | Based on geographic prevalence, host specificity, and sample metadata                                |
+
+### Interpretation:
+
+- **True Positive**:
+  - Detection Confidence ≥ 4  
+  - Pathogenic Potential ≥ 4  
+  - Contamination Likelihood ≤ 1  
+  - Contextual Relevance ≥ 4  
+
+- **False Positive**:
+  - Detection Confidence ≤ 2  
+  - Pathogenic Potential ≤ 2  
+  - Contamination Likelihood ≥ 4  
+  - Contextual Relevance ≤ 2  
+
+- **Ambiguous**: Scores falling between the thresholds; needs further investigation.
+
+---
+
+## 📝 Desired Output Format:
+
+Provide a JSON object for each viral taxon:
+
+```json
+{
+  "Taxon": "Example Virus",
+  "ReadCount": 150,
+  "Coverage": {
+    "Breadth": "12%",
+    "Depth": "5x"
+  },
+  "AlignmentQuality": "High",
+  "VirulenceGenes": ["geneA", "geneB"],
+  "ContaminationCheck": "Not detected in controls",
+  "ContextualMatch": "Detected in relevant host and location",
+  "Scores": {
+    "DetectionConfidence": 4,
+    "PathogenicPotential": 5,
+    "ContaminationLikelihood": 1,
+    "ContextualRelevance": 4
+  },
+  "FinalCall": "True Positive",
+  "Rationale": "High read support and coverage, presence of virulence genes, absence in controls, and alignment with sample context."
+}
