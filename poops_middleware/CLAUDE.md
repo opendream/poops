@@ -4,48 +4,90 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Poops Middleware is a data processing pipeline built using Dagster for workflow orchestration.
+This is the `poops_middleware` project, a Dagster-based data pipeline that processes taxonomic classification reports from CZID (Chan Zuckerberg ID). The workflow processes Illumina sequencing data exported from CZID, combining multiple sample CSVs, merging with metadata, and filtering for high-quality species-level results.
 
-## Environment Setup
+## Development Commands
 
+### Setup and Running
 ```bash
 # Install dependencies
 poetry install
 
-# Start the Dagster UI
+# Set up environment
+cp .env.sample .env
+# Edit .env to set SAMPLING_MONITORING_DIR and SAMPLING_OUTPUT_DIR paths
+
+# Start Dagster development server
 poetry run dagster dev
 ```
 
-## Repository Structure
+### Common Development Tasks
+```bash
+# Run Dagster with specific configuration
+poetry run dagster dev -w workspace.yaml
 
-The codebase is organized as follows:
+# List all assets
+poetry run dagster asset list
 
-```
-poops_middleware/
-├── __init__.py              # Package initialization
-├── assets/                  # Dagster assets (data artifacts)
-│   ├── __init__.py
-│   └── filtered_taxonomic_data.py
-├── definitions.py           # Dagster definitions configuration
-├── taxonomic_data_jobs.py   # Dagster job definitions
-├── ops/                     # Dagster operations (processing steps)
-│   ├── __init__.py
-│   └── taxonomic_data_integration.py
-├── resources/               # Shared resources and configurations
-│   ├── __init__.py
-│   └── taxonomic_data_location.py
-└── sensors/                 # Monitoring components that trigger workflows
-    ├── __init__.py
-    └── taxonomic_sampling_detector.py
+# Materialize specific assets
+poetry run dagster asset materialize -a combined_taxonomic_data
 ```
 
-## Development Guidelines
+## Architecture
 
-1. Use Poetry for dependency management
-2. Use Dagster for workflow orchestration
-3. The project follows a standard Dagster structure with:
-   - Assets for data artifacts
-   - Operations for processing steps
-   - Resources for shared functionality
-   - Sensors for triggering workflows
-   - Jobs for defining workflow pipelines
+### Key Components
+
+1. **Partitioning Strategy**: Uses batch partitions (`batch_partitions`) where each batch corresponds to a sampling directory (e.g., `Sampling000002`).
+
+2. **Asset Pipeline**:
+   - `combined_taxonomic_data`: Reads all CSV files from a batch directory, combines them with sample names
+   - `merged_taxonomic_data`: Merges with metadata (base sample, library prep method)
+   - `filtered_species_data`: Filters for high-quality, species-level results
+
+3. **Custom IO Manager**: `BatchCSVIOManager` handles partitioned CSV file storage:
+   - Input: `samples/SamplingYYMMDD/*.csv`
+   - Output: `processed_samples/SamplingYYMMDD/{asset_name}.csv`
+
+4. **Sensor**: `taxonomic_sampling_detector` monitors for new `SamplingYYMMDD` directories and triggers processing
+
+### Resource Configuration
+
+- `TaxonomicDataLocationResource`: Provides input directory path from `SAMPLING_MONITORING_DIR`
+- `OutputDataLocationResource`: Provides output directory path from `SAMPLING_OUTPUT_DIR`
+- Both use `configure_at_launch()` for runtime configuration
+
+### Directory Structure
+```
+samples/                    # Input directory (SAMPLING_MONITORING_DIR)
+  Sampling000002/
+    NC1.csv
+    S2.csv
+    ...
+processed_samples/          # Output directory (SAMPLING_OUTPUT_DIR)
+  Sampling000002/
+    combined_taxonomic_data.csv
+    merged_taxonomic_data.csv
+    filtered_species_data.csv
+```
+
+## Important Implementation Details
+
+1. **Partitioned Assets**: All assets use `partitions_def=batch_partitions` and `io_manager_key="batch_csv_io_manager"`
+
+2. **Sensor Logic**: 
+   - Uses cursor to track processed directories
+   - Dynamically adds new partitions when detected
+   - Triggers job with specific partition key
+
+3. **Data Processing**:
+   - Handles both regular samples (e.g., `S2.csv`) and metadata samples (e.g., `S2_M.csv`)
+   - Filters based on: min 5 reads, min 50bp alignment, excludes phages, requires metadata
+
+4. **Error Handling**: Assets check for missing directories and empty dataframes before processing
+
+## Testing Considerations
+
+Currently no formal test suite exists. When testing:
+- Use sample data in the `samples/` directory
+- Monitor Dagster UI for asset materialization status
+- Check output in `processed_samples/` directory

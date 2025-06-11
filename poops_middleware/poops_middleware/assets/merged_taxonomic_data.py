@@ -5,7 +5,11 @@ from ..partitions import batch_partitions
 from .combined_taxonomic_data import combined_taxonomic_data
 
 
-@asset(partitions_def=batch_partitions, io_manager_key="batch_csv_io_manager")
+@asset(
+    partitions_def=batch_partitions,
+    io_manager_key="batch_csv_io_manager",
+    description="Merges the combined taxonomic data with predefined sample metadata, adding 'base_sample' and 'library_prep' columns.",
+)
 def merged_taxonomic_data(context, combined_taxonomic_data):
     """
     Merge combined taxonomic data with sample metadata.

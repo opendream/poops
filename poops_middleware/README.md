@@ -35,7 +35,9 @@ The output of this pipeline is a processed taxonomic classification report ready
 
    ### Expected Structure for `SAMPLING_MONITORING_DIR`
 
-   The directory specified by `SAMPLING_MONITORING_DIR` should contain one or more subdirectories named with the pattern `SamplingYYMMDD` (e.g., `Sampling000002`). Each of these subdirectories should contain CSV files exported from CZID, named by sample (e.g., `S2.csv`, `S2_M.csv`, etc.).
+   The directory specified by `SAMPLING_MONITORING_DIR` should contain one or more subdirectories named with the pattern `SamplingYYMMDD` (e.g., `Sampling000002`). Each of these subdirectories should contain:
+   - CSV files exported from CZID, named by sample (e.g., `S2.csv`, `S2_M.csv`, etc.)
+   - A `sequencing_summary_metrics.csv` file containing quality control metrics from CZID
 
    Example structure:
 
@@ -52,6 +54,7 @@ The output of this pipeline is a processed taxonomic classification report ready
        S4.csv
        S4_M.csv
        ...
+       sequencing_summary_metrics.csv
    ```
 
    In your `.env` file, you might set:
@@ -73,9 +76,11 @@ The output of this pipeline is a processed taxonomic classification report ready
 #### Taxonomic Data Processing
 - **combined_taxonomic_data**: Reads all CSV files in a specified directory, each representing a taxonomic classification report for a sample. It combines these into a single DataFrame, adding a `sample_name` column for traceability. Each CSV processed is materialized as an asset event with metadata about its rows and columns.
 
+- **sequencing_summary_metrics**: Loads sequencing quality control metrics from CZID's `sequencing_summary_metrics.csv` file. This includes total reads, water control status, and other QC metrics used for filtering low-quality samples.
+
 - **merged_taxonomic_data**: Merges the combined taxonomic data with sample metadata (such as base sample and library preparation method). This enriches the data for downstream filtering and analysis.
 
-- **filtered_species_data**: Filters the merged taxonomic data to retain only high-quality, species-level results. It applies criteria such as minimum read counts, alignment length, and excludes phage hits and samples lacking metadata.
+- **filtered_species_data**: Filters the merged taxonomic data to retain only high-quality, virus species-level results. It applies quality control filters (minimum 1M total reads, excludes water controls) and taxonomic filters (viruses only, species-level, non-phage). Samples without metadata are also excluded.
 
 #### Virus-Host Reference Database
 - **virus_host_raw_data**: Downloads and loads raw virus-host association data from virushostdb
@@ -111,17 +116,36 @@ poetry run dagster job execute --job virus_host_data_job
 
 The complete data processing pipeline follows this flow:
 
-```
-Sampling Data → Taxonomic Processing → Virus-Host Classification → Pathogen Analysis
-     ↓                    ↓                      ↓                       ↓
-combined_taxonomic → filtered_species → virus_host_lookup → known/unknown_pathogens
-    data              data                                      
+```mermaid
+graph TD
+    A[Sampling Directory<br/>CSV Files + QC Metrics] --> B[combined_taxonomic_data]
+    A --> C[sequencing_summary_metrics]
+    
+    B --> D[merged_taxonomic_data]
+    C --> E[filtered_species_data]
+    D --> E
+    
+    E --> F[pathogen_classifier]
+    K --> F
+    
+    G[virushostdb.genome.jp] --> H[virus_host_raw_data]
+    H --> I[virus_host_processed_data]
+    I --> J[virus_host_filtered_data]
+    J --> K[virus_host_lookup]
+    
+    F --> L[known_pathogen_asset]
+    F --> M[unknown_pathogen_asset]
+    
+    style A fill:#f9f,stroke:#333,stroke-width:2px
+    style L fill:#9f9,stroke:#333,stroke-width:2px
+    style M fill:#9f9,stroke:#333,stroke-width:2px
 ```
 
 1. **Data Ingestion**: Raw CZID exports are combined and enriched with metadata
-2. **Quality Filtering**: Species-level results are filtered for quality and relevance
-3. **Reference Integration**: Virus-host database provides pathogen context
-4. **Pathogen Classification**: Species are classified as known or unknown pathogens
-5. **Output**: Structured datasets ready for downstream analysis
+2. **Quality Control**: Sequencing metrics are loaded to identify high-quality samples
+3. **Quality Filtering**: Virus species-level results are filtered using QC metrics and taxonomic criteria
+4. **Reference Integration**: Virus-host database provides pathogen context
+5. **Pathogen Classification**: Species are classified as known or unknown pathogens
+6. **Output**: Structured datasets ready for downstream analysis
 
 These components work together to automate the ingestion, enrichment, and filtering of taxonomic classification data, making the pipeline robust and ready for downstream applications.
