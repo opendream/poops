@@ -8,6 +8,7 @@ from poops_middleware.assets.virus_host_database import (
     virus_host_lookup,
 )
 from poops_middleware.assets.pathogen_classifier import pathogen_classifier_asset
+from poops_middleware.assets.positive_detection_asset import positive_detection_asset
 from poops_middleware.io_managers import BatchCSVIOManager
 from poops_middleware.jobs import taxonomic_data_integration_job, virus_host_data_job
 from poops_middleware.resources import (
@@ -26,6 +27,7 @@ virus_host_assets = [
 
 pathogen_assets = [
     pathogen_classifier_asset,
+    positive_detection_asset,
 ]
 
 defs = Definitions(

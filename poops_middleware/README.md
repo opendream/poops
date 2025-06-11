@@ -93,6 +93,11 @@ The output of this pipeline is a processed taxonomic classification report ready
   - **known_pathogen_asset**: Species with matches in the virus-host reference database (includes host information)
   - **unknown_pathogen_asset**: Species with no reference database matches (potential novel pathogens)
 
+- **positive_detection_asset**: Identifies pathogens that meet the minimum positive inclusion criteria
+  - Filters known pathogens based on sequencing quality metrics and alignment statistics
+  - Adds decision (1=positive), confidence (H=high), and source metadata
+  - Outputs: sample_name, base_sample, tax_id, name, category, decision, confidence, source
+
 ### Sensor
 
 - **taxonomic_sampling_detector**: Monitors a configured directory for new subdirectories matching the pattern `SamplingYYMMDD`. When a new sampling directory is detected, it triggers the pipeline to process the taxonomic CSVs within. The sensor uses a cursor to ensure each directory is processed only once, enabling automated and incremental data ingestion.
@@ -135,10 +140,12 @@ graph TD
     
     F --> L[known_pathogen_asset]
     F --> M[unknown_pathogen_asset]
+    L --> N[positive_detection_asset]
     
     style A fill:#f9f,stroke:#333,stroke-width:2px
     style L fill:#9f9,stroke:#333,stroke-width:2px
     style M fill:#9f9,stroke:#333,stroke-width:2px
+    style N fill:#9f9,stroke:#333,stroke-width:2px
 ```
 
 1. **Data Ingestion**: Raw CZID exports are combined and enriched with metadata
@@ -146,6 +153,7 @@ graph TD
 3. **Quality Filtering**: Virus species-level results are filtered using QC metrics and taxonomic criteria
 4. **Reference Integration**: Virus-host database provides pathogen context
 5. **Pathogen Classification**: Species are classified as known or unknown pathogens
-6. **Output**: Structured datasets ready for downstream analysis
+6. **Positive Detection**: Known pathogens are further filtered by inclusion criteria to identify positive detections
+7. **Output**: Structured datasets ready for downstream analysis
 
 These components work together to automate the ingestion, enrichment, and filtering of taxonomic classification data, making the pipeline robust and ready for downstream applications.
