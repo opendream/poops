@@ -33,6 +33,9 @@ poetry run dagster asset list
 
 # Materialize specific assets
 poetry run dagster asset materialize -a combined_taxonomic_data
+
+# Materialize LLM classification asset
+poetry run dagster asset materialize -a pathogen_classification_llm_parallel
 ```
 
 ## Architecture
@@ -45,6 +48,8 @@ poetry run dagster asset materialize -a combined_taxonomic_data
 
    - `combined_taxonomic_data`: Reads all CSV files from a batch directory, combines them with sample names
    - `filtered_species_data`: Filters for high-quality, species-level results
+   - `positive_detection_asset`: Filters for positive pathogen detections based on inclusion criteria
+   - `pathogen_classification_llm_parallel`: Uses OpenAI LLM to classify positive detections with parallel batch processing
 
 3. **Custom IO Manager**: `BatchCSVIOManager` handles partitioned CSV file storage:
 
@@ -57,7 +62,12 @@ poetry run dagster asset materialize -a combined_taxonomic_data
 
 - `TaxonomicDataLocationResource`: Provides input directory path from `SAMPLING_MONITORING_DIR`
 - `OutputDataLocationResource`: Provides output directory path from `SAMPLING_OUTPUT_DIR`
-- Both use `configure_at_launch()` for runtime configuration
+- `OpenAIResource`: Configures OpenAI API client for pathogen classification
+  - `model`: OpenAI model to use (default: "o3-mini")
+  - `max_concurrent_requests`: Number of parallel workers (default: 5)
+  - `max_detections_per_batch`: Soft limit for detections per batch (default: 10)
+  - `api_key`: OpenAI API key (from config or `OPENAI_API_KEY` env var)
+- All resources use `configure_at_launch()` for runtime configuration
 
 ### Directory Structure
 
@@ -72,6 +82,8 @@ processed_samples/          # Output directory (SAMPLING_OUTPUT_DIR)
     combined_taxonomic_data.csv
     merged_taxonomic_data.csv
     filtered_species_data.csv
+    positive_detection_asset.csv
+    pathogen_classification_llm_parallel.csv
 ```
 
 ## Important Implementation Details
@@ -89,7 +101,15 @@ processed_samples/          # Output directory (SAMPLING_OUTPUT_DIR)
    - Handles both regular samples (e.g., `S2.csv`) and metadata samples (e.g., `S2_M.csv`)
    - Filters based on: min 5 reads, min 50bp alignment, excludes phages, requires metadata
 
-4. **Error Handling**: Assets check for missing directories and empty dataframes before processing
+4. **LLM Classification**:
+
+   - Groups detections by pathogen name for intelligent batching (keeps similar pathogens together)
+   - Processes batches in parallel using `ThreadPoolExecutor` with configurable concurrency
+   - Maintains pathogen group integrity - never splits groups across batches
+   - Includes rate limiting (100ms delay) and comprehensive error handling
+   - Testing mode: Set `LLM_TESTING_MODE=true` to limit processing to 1 batch
+
+5. **Error Handling**: Assets check for missing directories and empty dataframes before processing
 
 ## Testing Considerations
 
