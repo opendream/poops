@@ -1,1 +1,2 @@
 from .batch_csv_io_manager import BatchCSVIOManager
+from .batch_fasta_io_manager import BatchFastaIOManager
