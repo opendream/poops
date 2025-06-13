@@ -44,10 +44,9 @@ def pathogen_classification_llm(
 
     # Load the optimized prompt for better efficiency
     # Use original prompt if optimized version doesn't exist
-    optimized_prompt_path = os.path.join(os.path.dirname(__file__), "..", "prompt_optimized.txt")
     original_prompt_path = os.path.join(os.path.dirname(__file__), "..", "prompt.txt")
 
-    prompt_path = optimized_prompt_path if os.path.exists(optimized_prompt_path) else original_prompt_path
+    prompt_path = original_prompt_path
     with open(prompt_path, "r") as f:
         system_prompt = f.read()
 
@@ -267,53 +266,11 @@ def process_batch(
                     "taxon": analysis.get("Taxon", row["name"]),
                     "category": row["category"],
                     "final_call": analysis.get("FinalCall", "Ambiguous"),
-                    "detection_confidence": safe_int(
-                        analysis.get("Scores", {}).get("DetectionConfidence", 0)
-                    ),
-                    "pathogenic_potential": safe_int(
-                        analysis.get("Scores", {}).get("PathogenicPotential", 0)
-                    ),
-                    "contamination_likelihood": safe_int(
-                        analysis.get("Scores", {}).get("ContaminationLikelihood", 0)
-                    ),
-                    "contextual_relevance": safe_int(
-                        analysis.get("Scores", {}).get("ContextualRelevance", 0)
-                    ),
                     "rationale": analysis.get("Rationale", ""),
-                    "virulence_genes": json.dumps(
-                        analysis.get("VirulenceGenes", [])
-                    ),
                     "alignment_quality": analysis.get(
                         "AlignmentQuality", "Unknown"
                     ),
-                    "coverage_breadth": analysis.get("Coverage", {}).get(
-                        "Breadth", "N/A"
-                    ),
-                    "coverage_depth": analysis.get("Coverage", {}).get(
-                        "Depth", "N/A"
-                    ),
                 }
-
-                # Determine action required based on scores and final call
-                if result["final_call"] == "True Positive":
-                    if result["pathogenic_potential"] >= 4:
-                        result["action_required"] = (
-                            "Immediate notification and investigation required"
-                        )
-                        result["risk_level"] = "high"
-                    else:
-                        result["action_required"] = (
-                            "Monitor and investigate further"
-                        )
-                        result["risk_level"] = "medium"
-                elif result["final_call"] == "Ambiguous":
-                    result["action_required"] = (
-                        "Additional sequencing or validation required"
-                    )
-                    result["risk_level"] = "low"
-                else:  # False Positive
-                    result["action_required"] = "No action required"
-                    result["risk_level"] = "none"
 
                 results.append(result)
 
@@ -328,16 +285,8 @@ def process_batch(
                     "taxon": row["name"],
                     "category": row["category"],
                     "final_call": "Error",
-                    "detection_confidence": 0,
-                    "pathogenic_potential": 0,
-                    "contamination_likelihood": 0,
-                    "contextual_relevance": 0,
                     "rationale": f"Error processing result: {str(e)}",
-                    "virulence_genes": "[]",
                     "alignment_quality": "Unknown",
-                    "coverage_breadth": "N/A",
-                    "coverage_depth": "N/A",
-                    "action_required": "Manual review required",
                     "risk_level": "unknown",
                 }
                 results.append(result)
@@ -352,17 +301,8 @@ def process_batch(
                 "taxon": row["name"],
                 "category": row["category"],
                 "final_call": "Error",
-                "detection_confidence": 0,
-                "pathogenic_potential": 0,
-                "contamination_likelihood": 0,
-                "contextual_relevance": 0,
                 "rationale": f"Batch processing error: {str(e)}",
-                "virulence_genes": "[]",
                 "alignment_quality": "Unknown",
-                "coverage_breadth": "N/A",
-                "coverage_depth": "N/A",
-                "action_required": "Manual review required",
-                "risk_level": "unknown",
             }
             results.append(result)
 
