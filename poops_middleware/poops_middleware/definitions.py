@@ -2,7 +2,7 @@ from dagster import Definitions
 
 from poops_middleware.assets import all_assets
 from poops_middleware.assets.pathogen_classification_llm import (
-    pathogen_classification_llm,
+    pathogen_classification_llm_parallel,
 )
 from poops_middleware.assets.pathogen_classifier import pathogen_classifier_asset
 from poops_middleware.assets.positive_detection_asset import positive_detection_asset
@@ -32,7 +32,7 @@ virus_host_assets = [
 pathogen_assets = [
     pathogen_classifier_asset,
     positive_detection_asset,
-    pathogen_classification_llm,
+    pathogen_classification_llm_parallel,
 ]
 
 defs = Definitions(

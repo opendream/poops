@@ -5,4 +5,5 @@ repomix-output.txt
 __pycache__
 samples/
 .env
+.envrc
 output/

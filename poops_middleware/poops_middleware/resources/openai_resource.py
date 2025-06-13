@@ -9,8 +9,8 @@ class OpenAIResource(ConfigurableResource):
 
     api_key: Optional[str] = None
     model: str = "o3-mini"
-    temperature: float = 0.1
-    max_tokens: int = 4000
+    max_concurrent_requests: int = 5
+    max_detections_per_batch: int = 10
 
     def create_client(self) -> OpenAI:
         """Create OpenAI client with configuration."""
@@ -133,11 +133,10 @@ Please provide your analysis as a JSON array where each element corresponds to t
             return [result]  # Single result wrapped in array
 
 
-@resource(config_schema={"api_key": str, "model": str, "temperature": float})
+@resource(config_schema={"api_key": str, "model": str})
 def openai_resource(context):
     """Legacy resource definition for backward compatibility."""
     return OpenAIResource(
         api_key=context.resource_config.get("api_key"),
-        model=context.resource_config.get("model", "gpt-4-turbo-preview"),
-        temperature=context.resource_config.get("temperature", 0.1)
+        model=context.resource_config.get("model", "gpt-4-turbo-preview")
     )

@@ -1,7 +1,8 @@
-import json
-import logging
 import os
+import asyncio
+import time
 from typing import Any, Dict, List
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pandas as pd
 from dagster import AssetExecutionContext, asset
@@ -16,19 +17,19 @@ TESTING_MODE = os.getenv("LLM_TESTING_MODE", "false").lower() == "true"
     partitions_def=batch_partitions,
     io_manager_key="batch_csv_io_manager",
     required_resource_keys={"openai_client"},
-    description="Uses OpenAI LLM to classify positive pathogen detections as true/false positives with actionable recommendations",
+    description="Uses OpenAI LLM to classify positive pathogen detections with parallel batch processing",
 )
-def pathogen_classification_llm(
+def pathogen_classification_llm_parallel(
     context: AssetExecutionContext,
     positive_detection_asset: pd.DataFrame,
     known_pathogen_asset: pd.DataFrame,
 ) -> pd.DataFrame:
     """
-    Analyzes positive pathogen detections using OpenAI to determine true/false positives.
+    Analyzes positive pathogen detections using OpenAI with parallel batch processing.
 
     This asset enriches positive detections with full metrics from known_pathogen_asset,
-    then uses OpenAI's GPT model to classify each detection based on the structured
-    assessment prompt for viral pathogen detections in metagenomic sequencing data.
+    groups them by pathogen name for intelligent batching, and processes batches in
+    parallel with configurable concurrency.
 
     Args:
         context: Dagster asset execution context
@@ -36,18 +37,15 @@ def pathogen_classification_llm(
         known_pathogen_asset: Known pathogens with full detection metrics
 
     Returns:
-        DataFrame with LLM classification results including confidence scores and recommendations
+        DataFrame with LLM classification results
     """
     context.log.info(
-        f"Starting LLM classification for {len(positive_detection_asset)} positive detections"
+        f"Starting parallel LLM classification for {len(positive_detection_asset)} positive detections"
     )
 
-    # Load the optimized prompt for better efficiency
-    # Use original prompt if optimized version doesn't exist
+    # Load the prompt
     original_prompt_path = os.path.join(os.path.dirname(__file__), "..", "prompt.txt")
-
-    prompt_path = original_prompt_path
-    with open(prompt_path, "r") as f:
+    with open(original_prompt_path, "r") as f:
         system_prompt = f.read()
 
     # Enrich positive detections with full metrics from known_pathogen_asset
@@ -84,82 +82,97 @@ def pathogen_classification_llm(
         how="left",
     )
 
-    # Group detections by pathogen name for more intelligent batching
-    # This helps the LLM analyze similar pathogens together for better context
+    # Get configuration from OpenAI resource
+    openai_client = context.resources.openai_client
+    max_detections_per_batch = openai_client.max_detections_per_batch
+    max_concurrent = openai_client.max_concurrent_requests
+
+    # Group detections by pathogen name for intelligent batching
     grouped_data = enriched_data.groupby('name', group_keys=False)
-
-    # Process detections in intelligent batches
-    batch_size = 10  # Can be adjusted based on token limits
-    results = []
-    batch_counter = 0
-    total_detections = len(enriched_data)
-
+    
     # Collect all groups and sort by group size (process larger groups first)
     pathogen_groups = [(name, group) for name, group in grouped_data]
     pathogen_groups.sort(key=lambda x: len(x[1]), reverse=True)
 
-    # Build batches intelligently
+    # Build batches intelligently - keep pathogen groups together
+    batches = []
     current_batch = []
-    current_batch_pathogens = []
-
+    
     for pathogen_name, pathogen_group in pathogen_groups:
         # Sort samples within each pathogen group by RPM (highest first)
         pathogen_sorted = pathogen_group.sort_values('nt_rpm', ascending=False)
-
-        for idx, row in pathogen_sorted.iterrows():
-            current_batch.append(row)
-            current_batch_pathogens.append(pathogen_name)
-
-            # Process batch when it reaches the size limit
-            if len(current_batch) >= batch_size:
-                if TESTING_MODE and batch_counter >= 1:
-                    context.log.info("Testing mode enabled - stopping after 1 batch")
-                    break
-
-                batch_df = pd.DataFrame(current_batch)
-                batch_counter += 1
-                unique_pathogens = len(set(current_batch_pathogens))
-                context.log.info(
-                    f"Processing batch {batch_counter} ({len(batch_df)} detections, "
-                    f"{unique_pathogens} unique pathogens)"
-                )
-
-                # Process this batch
-                batch_results = process_batch(
-                    context, batch_df, system_prompt, batch_counter
-                )
-                results.extend(batch_results)
-
-                # Reset for next batch
+        pathogen_data = pathogen_sorted.to_dict('records')
+        
+        # Check if adding this pathogen group would exceed the batch limit
+        if current_batch and (len(current_batch) + len(pathogen_data)) > max_detections_per_batch:
+            # Create batch with current data (don't split pathogen groups)
+            if current_batch:
+                batches.append(pd.DataFrame(current_batch))
                 current_batch = []
-                current_batch_pathogens = []
-
-        if TESTING_MODE and batch_counter >= 1:
+        
+        # Add the entire pathogen group to current batch
+        current_batch.extend(pathogen_data)
+        
+        # If this pathogen group alone exceeds the limit, create a batch with just this group
+        if len(pathogen_data) >= max_detections_per_batch:
+            batches.append(pd.DataFrame(current_batch))
+            current_batch = []
+            
+        if TESTING_MODE and len(batches) >= 1:
+            context.log.info("Testing mode enabled - stopping after 1 batch")
             break
 
-    # Process any remaining detections in the last batch
-    if current_batch and (not TESTING_MODE or batch_counter < 1):
-        batch_df = pd.DataFrame(current_batch)
-        batch_counter += 1
-        unique_pathogens = len(set(current_batch_pathogens))
-        context.log.info(
-            f"Processing final batch {batch_counter} ({len(batch_df)} detections, "
-            f"{unique_pathogens} unique pathogens)"
-        )
-        batch_results = process_batch(context, batch_df, system_prompt, batch_counter)
-        results.extend(batch_results)
+    # Add any remaining detections in the last batch
+    if current_batch and (not TESTING_MODE or len(batches) < 1):
+        batches.append(pd.DataFrame(current_batch))
+
+    # Log batching statistics
+    total_detections = sum(len(batch) for batch in batches)
+    batch_info = []
+    for i, batch in enumerate(batches):
+        unique_pathogens = batch['name'].nunique()
+        batch_info.append(f"Batch {i+1}: {len(batch)} detections, {unique_pathogens} pathogen(s)")
+    
+    context.log.info(f"Created {len(batches)} pathogen-grouped batches with {total_detections} total detections")
+    context.log.info(f"Max concurrent workers: {max_concurrent}, Max detections per batch: {max_detections_per_batch}")
+    for info in batch_info:
+        context.log.info(f"  {info}")
+
+    # Process batches in parallel
+    all_results = []
+    
+    if max_concurrent <= 1:
+        # Sequential processing if concurrency is disabled
+        for i, batch in enumerate(batches):
+            context.log.info(f"Processing batch {i+1}/{len(batches)} sequentially")
+            batch_results = process_batch_sync(context, batch, system_prompt, i+1)
+            all_results.extend(batch_results)
+    else:
+        # Parallel processing with ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
+            # Submit all batch processing tasks
+            futures = {
+                executor.submit(process_batch_sync, context, batch, system_prompt, i+1): i
+                for i, batch in enumerate(batches)
+            }
+            
+            # Collect results as they complete
+            for future in as_completed(futures):
+                batch_idx = futures[future]
+                try:
+                    batch_results = future.result()
+                    all_results.extend(batch_results)
+                    context.log.info(f"Completed batch {batch_idx+1}/{len(batches)}")
+                except Exception as e:
+                    context.log.error(f"Error processing batch {batch_idx+1}: {str(e)}")
 
     # Create results dataframe
-    results_df = pd.DataFrame(results)
+    results_df = pd.DataFrame(all_results)
 
     # Log summary statistics
     context.log.info(
-        f"Classification complete. Processed {len(results_df)} detections in {batch_counter} API calls"
+        f"Parallel classification complete. Processed {len(results_df)} detections using {max_concurrent} concurrent workers"
     )
-    if batch_counter > 0:
-        context.log.info(
-            f"Average detections per API call: {len(results_df)/batch_counter:.1f}"
-        )
 
     if not results_df.empty:
         call_counts = results_df["final_call"].value_counts()
@@ -170,13 +183,13 @@ def pathogen_classification_llm(
     return results_df
 
 
-def process_batch(
+def process_batch_sync(
     context: AssetExecutionContext,
     batch: pd.DataFrame,
     system_prompt: str,
     batch_num: int
 ) -> List[Dict[str, Any]]:
-    """Process a single batch of detections through the LLM."""
+    """Process a single batch of detections through the LLM synchronously."""
     results = []
 
     # Prepare batch data for the prompt
@@ -202,17 +215,11 @@ def process_batch(
         batch_data.append(detection_data)
 
     try:
+        # Add rate limiting delay
+        time.sleep(0.1)  # 100ms delay between requests
+        
         # Call OpenAI API with batch
-        context.log.info(f"Analyzing batch with {len(batch_data)} detections")
-
-        # Only log verbose details in debug mode
-        if context.log.isEnabledFor(logging.DEBUG):
-            context.log.debug(
-                f"System prompt (first 200 chars): {system_prompt[:200]}..."
-            )
-            context.log.debug(
-                f"Batch data being analyzed: {json.dumps(batch_data, indent=2)}"
-            )
+        context.log.info(f"Analyzing batch {batch_num} with {len(batch_data)} detections")
 
         openai_client = context.resources.openai_client
         analyses = openai_client.analyze_pathogen_batch(system_prompt, batch_data)
@@ -234,19 +241,12 @@ def process_batch(
                         }
                 else:
                     context.log.warning(
-                        f"No analysis result for detection {j+1} in batch"
+                        f"No analysis result for detection {j+1} in batch {batch_num}"
                     )
                     analysis = {
                         "FinalCall": "Error",
                         "Rationale": "No analysis returned",
                     }
-
-                # Helper function to safely convert to int
-                def safe_int(value, default=0):
-                    try:
-                        return int(float(str(value))) if value is not None else default
-                    except (ValueError, TypeError):
-                        return default
 
                 # Extract results from LLM response
                 result = {
@@ -256,16 +256,15 @@ def process_batch(
                     "category": row["category"],
                     "final_call": analysis.get("FinalCall", "Ambiguous"),
                     "rationale": analysis.get("Rationale", ""),
-                    "alignment_quality": analysis.get(
-                        "AlignmentQuality", "Unknown"
-                    ),
+                    "alignment_quality": analysis.get("AlignmentQuality", "Unknown"),
+                    "batch_num": batch_num,
                 }
 
                 results.append(result)
 
             except Exception as e:
                 context.log.error(
-                    f"Error processing analysis result {j+1}: {str(e)}"
+                    f"Error processing analysis result {j+1} in batch {batch_num}: {str(e)}"
                 )
                 # Add failed result with error
                 result = {
@@ -276,7 +275,7 @@ def process_batch(
                     "final_call": "Error",
                     "rationale": f"Error processing result: {str(e)}",
                     "alignment_quality": "Unknown",
-                    "risk_level": "unknown",
+                    "batch_num": batch_num,
                 }
                 results.append(result)
 
@@ -292,6 +291,7 @@ def process_batch(
                 "final_call": "Error",
                 "rationale": f"Batch processing error: {str(e)}",
                 "alignment_quality": "Unknown",
+                "batch_num": batch_num,
             }
             results.append(result)
 
