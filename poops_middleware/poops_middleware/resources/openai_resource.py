@@ -6,33 +6,33 @@ from typing import Optional
 
 class OpenAIResource(ConfigurableResource):
     """Resource for interacting with OpenAI API for pathogen classification."""
-    
+
     api_key: Optional[str] = None
-    model: str = "gpt-4-turbo-preview"
+    model: str = "o3-mini"
     temperature: float = 0.1
     max_tokens: int = 4000
-    
+
     def create_client(self) -> OpenAI:
         """Create OpenAI client with configuration."""
         api_key = self.api_key or os.getenv("OPENAI_API_KEY")
         if not api_key:
             raise ValueError("OpenAI API key must be provided via config or OPENAI_API_KEY environment variable")
-        
+
         return OpenAI(api_key=api_key)
-    
+
     def analyze_pathogen(self, system_prompt: str, detection_data: dict) -> dict:
         """
         Analyze a pathogen detection using OpenAI API.
-        
+
         Args:
             system_prompt: The system prompt containing analysis instructions
             detection_data: Dictionary containing pathogen detection metrics
-            
+
         Returns:
             Dictionary with classification results
         """
         client = self.create_client()
-        
+
         # Format the user message with detection data
         user_message = f"""Please analyze the following viral detection:
 
@@ -62,30 +62,28 @@ Please provide your analysis in the JSON format specified in the prompt."""
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_message}
             ],
-            temperature=self.temperature,
-            max_tokens=self.max_tokens,
             response_format={"type": "json_object"}
         )
-        
+
         import json
         return json.loads(response.choices[0].message.content)
-    
+
     def analyze_pathogen_batch(self, system_prompt: str, detection_batch: list) -> list:
         """
         Analyze multiple pathogen detections in a single API call.
-        
+
         Args:
             system_prompt: The system prompt containing analysis instructions
             detection_batch: List of dictionaries containing pathogen detection metrics
-            
+
         Returns:
             List of dictionaries with classification results
         """
         client = self.create_client()
-        
+
         # Format the user message with all detections
         user_message = f"Please analyze the following {len(detection_batch)} viral detections:\n\n"
-        
+
         for i, detection_data in enumerate(detection_batch, 1):
             user_message += f"""Detection #{i}:
 Taxonomic Assignment: {detection_data.get('Taxon', 'Unknown')}
@@ -105,7 +103,7 @@ Sample Metadata:
   - Library Prep: {detection_data.get('SampleMetadata', {}).get('LibraryPrep', 'Unknown')}
 
 """
-        
+
         user_message += """Note: Coverage statistics, negative control presence, and virulence genes are not available in this pipeline.
 
 Please provide your analysis as a JSON array where each element corresponds to the detection number above, following the format specified in the prompt."""
@@ -116,14 +114,12 @@ Please provide your analysis as a JSON array where each element corresponds to t
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_message}
             ],
-            temperature=self.temperature,
-            max_tokens=self.max_tokens,
             response_format={"type": "json_object"}
         )
-        
+
         import json
         result = json.loads(response.choices[0].message.content)
-        
+
         # Handle both array and object with 'detections' key
         if isinstance(result, list):
             return result
