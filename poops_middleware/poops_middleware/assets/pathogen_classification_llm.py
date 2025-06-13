@@ -167,17 +167,6 @@ def pathogen_classification_llm(
         for call, count in call_counts.items():
             context.log.info(f"  {call}: {count} ({count/len(results_df)*100:.1f}%)")
 
-        # Log high-risk detections
-        high_risk = results_df[results_df["risk_level"] == "high"]
-        if not high_risk.empty:
-            context.log.info(
-                f"High-risk detections requiring immediate attention: {len(high_risk)}"
-            )
-            for _, row in high_risk.iterrows():
-                context.log.info(
-                    f"  - {row['taxon']} in {row['sample_name']}: {row['action_required']}"
-                )
-
     return results_df
 
 
