@@ -65,7 +65,6 @@ def filtered_species_data(context, combined_taxonomic_data, sequencing_summary_m
         species_data = merged_with_qc[
             # Quality control filters
             (merged_with_qc["total_reads"] >= 1_000_000)
-            & (merged_with_qc["water_control"] != "Yes")
             # Updated taxonomic filters
             & (merged_with_qc["category"] == "viruses")
             & (merged_with_qc["is_phage"] == False)

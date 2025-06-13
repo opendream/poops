@@ -46,32 +46,33 @@ def positive_detection_asset(
     ].apply(extract_exponent)
 
     # Apply positive inclusion criteria
-    # (nt_rpm >= 1 || nr_rpm >= 1 || nt_count >= 3 || nt_contigs >= 3)
+    # (nt_rpm >= 1 || nr_rpm >= 1 || nt_count >= 3 || nt_contigs >= 1)
     # && nt_z_score >= 1
     # && nt_alignment_length >= 50
     # && nt_percent_identity >= 85
     # && nt_e_value <= 10^-5
+    # && water_control == "No"
 
     positive_mask = (
         (
             (known_pathogen_asset["nt_rpm"] >= 1)
             | (known_pathogen_asset["nr_rpm"] >= 1)
             | (known_pathogen_asset["nt_count"] >= 3)
-            | (known_pathogen_asset["nt_contigs"] >= 3)
+            | (known_pathogen_asset["nt_contigs"] >= 1)
         )
         & (known_pathogen_asset["nt_z_score"] >= 1)
         & (known_pathogen_asset["nt_alignment_length"] >= 50)
         & (known_pathogen_asset["nt_percent_identity"] >= 85)
         & (known_pathogen_asset["nt_e_value_exponent"] <= -5)
+        & (known_pathogen_asset["water_control"] == "No")
     )
 
     # Create positive detection dataframe
     positive_detections = known_pathogen_asset[positive_mask].copy()
 
     # Add required columns
-    positive_detections["decision"] = 1  # All records here are positive
     positive_detections["confidence"] = "H"  # High confidence for known pathogens
-    positive_detections["source"] = "known_pathogen_wf"
+    positive_detections["source"] = "known_pathogen_wf" # Source of the detection
 
     # Select only required columns
     output_columns = [
@@ -79,7 +80,6 @@ def positive_detection_asset(
         "tax_id",
         "name",
         "category",
-        "decision",
         "confidence",
         "source",
     ]

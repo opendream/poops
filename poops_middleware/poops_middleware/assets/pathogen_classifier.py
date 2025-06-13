@@ -62,8 +62,9 @@ def pathogen_classifier_asset(
     context.log.info(f"Merged dataset contains {len(merged_data)} records")
     
     # Split into known and unknown pathogens
-    # Known pathogens: host_ids is not null (has reference database match)
-    known_mask = merged_data['host_ids'].notna()
+    # Known pathogens: host_ids is not null (has reference database match) OR taxon classfier ALREADY labeled as known pathogen
+    known_mask = merged_data['host_ids'].notna() | (merged_data['known_pathogen'] == 1)
+
     known_pathogens = merged_data[known_mask].copy()
     
     # Unknown pathogens: host_ids is null (no reference database match)

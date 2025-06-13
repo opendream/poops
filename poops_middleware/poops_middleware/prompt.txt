@@ -7,7 +7,17 @@
 
 You are a genomic epidemiologist analyzing metagenomic sequencing results from a public health surveillance pipeline. The upstream processes—including quality control, host read removal, and taxonomic classification—have been completed.
 
-Your task is to evaluate each detected viral taxon to determine whether it represents a true positive detection of a pathogen of concern. This assessment should consider sequencing metrics, contamination controls, and contextual metadata.
+Your task is to evaluate each detected viral taxon in each sample to determine whether it represents a true positive detection of a pathogen of concern in the detected sample. This assessment should consider sequencing metrics, contamination controls, and contextual metadata. You will receive a dataset from the Positive_Detection_Asset where each row represents a "probable" detection in a single sample with the following positive inclusion criteria:
+
+    (nt_rpm >= 1 || nr_rpm >= 1 || nt_count >= 3 || nt_contigs >= 1)
+    && nt_z_score >= 1
+    && nt_alignment_length >= 50
+    && nt_percent_identity >= 85
+    && nt_e_value <= 10^-5
+    && water_control == "No"
+    && total_reads > 1,000,000 (per sample)
+
+There may be multiple rows with the same pathogen detected in multiple samples.
 
 ---
 
@@ -21,13 +31,12 @@ Your task is to evaluate each detected viral taxon to determine whether it repre
 - **NR RPM**: Number of NR reads per million assigned to the taxon 
 - **NR Contigs**: Number of NR contigs assigned to the taxon
 - **Z Score**: Likelihood that classification is present in sample compared to background model generated from water controls.  
-- **Read Mapping Quality Metrics**: Percentage identity, alignment length  
-- **Coverage Statistics**: Breadth and depth of genome coverage  
-- **Reference Database Used**: e.g., RefSeq, NCBI NT, Kraken2  
-- **Presence in Negative Controls**: Detection in no-template controls (NTCs) or known contaminants  
-- **Contextual Metadata**: Sample type, collection location, host species, and timepoint  
-- **Presence of Virulence or AMR Genes**: If identified  
-- **Prior Probability or Background Prevalence**: Known prevalence in the region or host  
+- **Read Mapping Quality Metrics**: Percentage identity, alignment length   
+- **Reference Database Used**: e.g., VirusHostDB, RefSeq, NCBI NT, Kraken2  
+- **Presence in Negative Controls**: Detection in water controls or known contaminants from literature  
+- **Prior Probability or Background Prevalence**: Known prevalence in the region or host 
+- **Contextual Metadata**: If provided: Sample type, collection location, host species, and timepoint  
+ 
 
 ---
 
@@ -40,57 +49,27 @@ For each viral taxon, determine whether it represents a **true positive detectio
 ## 🧭 Decision Criteria:
 
 ### 1. Contamination Assessment:
-- Is the virus detected in negative controls (NTCs)?
+- Is the virus detected in negative controls (NCs)?
 - What is the Z Score value?
 - Is the virus a known laboratory contaminant or part of the normal flora?
 - Reference: Salter et al., 2014
 
 ### 2. Detection Confidence:
 - **Read Support**:
-  - Minimum: ≥3 non-overlapping reads from distinct genomic regions or >= 1 RPM
+  - High number of NT and/or NR reads and/or RPM aligned to taxa
+  - High number of assembled contigs
   - Reference: Miller et al., 2019
-- **Coverage**:
-  - Genome coverage breadth ≥10%
-  - Reference: Moustafa et al., 2017
 - **Alignment Quality**:
-  - Percent identity ≥95%
-  - Alignment length ≥50 bp
+  - Percent identity 
+  - Alignment length
+  - E value
 
 ### 3. Contextual Relevance:
 - Known to infect the host species?
-- Endemic or previously reported in the geographic location?
+- Endemic or previously reported in the geographic location or via `prior_detection` flag?
 - Consistent with sample type and timepoint?
-
-### 4. Genomic Features:
-- Presence of virulence factors or AMR genes?
-- Known plasmid/phage associations?
-
----
-
-## 📊 Scoring Rubric:
-
-| **Criterion**             | **Score Range** | **Description**                                                                                      |
-|---------------------------|-----------------|------------------------------------------------------------------------------------------------------|
-| Detection Confidence      | 0–5             | Based on read count, coverage, and alignment quality                                                 |
-| Pathogenic Potential      | 0–5             | Based on known virulence genes, AMR genes, and known disease associations                            |
-| Contamination Likelihood  | 0–5             | Based on presence in controls and/or known reagent contaminants                                      |
-| Contextual Relevance      | 0–5             | Based on geographic prevalence, host specificity, and sample metadata                                |
-
-### Interpretation:
-
-- **True Positive**:
-  - Detection Confidence ≥ 4  
-  - Pathogenic Potential ≥ 4  
-  - Contamination Likelihood ≤ 1  
-  - Contextual Relevance ≥ 4  
-
-- **False Positive**:
-  - Detection Confidence ≤ 2  
-  - Pathogenic Potential ≤ 2  
-  - Contamination Likelihood ≥ 4  
-  - Contextual Relevance ≤ 2  
-
-- **Ambiguous**: Scores falling between the thresholds; needs further investigation.
+- BSL Level: is the pathogen BSL 2 or higher?
+- Does existing research suggest this is a pathogen of concern?
 
 ---
 
@@ -100,22 +79,13 @@ Provide a JSON object for each viral taxon:
 
 ```json
 {
-  "Taxon": "Example Virus",
+  "SampleName": "S8_M",
+  "Taxon": "Henipavirus Nipahense",
   "ReadCount": 150,
-  "Coverage": {
-    "Breadth": "12%",
-    "Depth": "5x"
-  },
   "AlignmentQuality": "High",
-  "VirulenceGenes": ["geneA", "geneB"],
-  "ContaminationCheck": "Not detected in controls",
+  "ContaminationCheck": "Not detected in water controls",
   "ContextualMatch": "Detected in relevant host and location",
-  "Scores": {
-    "DetectionConfidence": 4,
-    "PathogenicPotential": 5,
-    "ContaminationLikelihood": 1,
-    "ContextualRelevance": 4
-  },
+  "PriorityPathgeon": "Pathogen is considered high priority according to CDC and WHO guidelines and a known zoonosis.",
   "FinalCall": "True Positive",
-  "Rationale": "High read support and coverage, presence of virulence genes, absence in controls, and alignment with sample context."
+  "Rationale": "High read support and coverage, BSL-4 pathogen, absence in controls, and alignment with sample context."
 }
