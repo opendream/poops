@@ -2,7 +2,7 @@ import pandas as pd
 from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
-from .pathogen_classifier import pathogen_classifier_asset
+from .pathogen_classification import pathogen_classification_asset
 
 
 @asset(

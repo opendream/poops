@@ -18,13 +18,13 @@ from ..partitions import batch_partitions
     },
     partitions_def=batch_partitions
 )
-def pathogen_classifier_asset(
+def pathogen_classification_asset(
     context: AssetExecutionContext,
     filtered_species_data: pd.DataFrame,
     virus_host_lookup: pd.DataFrame
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Pathogen classifier that splits filtered species data into known and unknown pathogens.
+    Pathogen classification that splits filtered species data into known and unknown pathogens.
     
     This multi-asset performs pathogen classification by cross-referencing taxonomic IDs 
     against the virus-host reference database and splits results into two datasets:
@@ -47,9 +47,13 @@ def pathogen_classifier_asset(
     lookup_data = virus_host_lookup.copy()
     
     # Ensure tax_id columns are strings
-    filtered_data['tax_id'] = filtered_data['tax_id'].astype(str)
-    lookup_data['tax_id'] = lookup_data['tax_id'].astype(str)
+    filtered_data['tax_id'] = filtered_data['tax_id'].astype(str).str.strip()
+    lookup_data['tax_id'] = lookup_data['tax_id'].astype(str).str.strip()
     
+    # Debug: print unique tax_id samples from both DataFrames
+    context.log.info(f"Sample tax_id from filtered_data: {filtered_data['tax_id'].unique()[:10]}")
+    context.log.info(f"Sample tax_id from lookup_data: {lookup_data['tax_id'].unique()[:10]}")
+
     context.log.info("Performing left join between species data and reference database")
     
     # Left join to preserve all records from filtered_species_data
@@ -58,6 +62,11 @@ def pathogen_classifier_asset(
         on='tax_id', 
         how='left'
     )
+
+    # Debug: check how many rows matched
+    context.log.info(f"Rows in filtered_data: {len(filtered_data)}")
+    context.log.info(f"Rows in merged_data after join: {len(merged_data)}")
+    context.log.info(f"Rows with host_ids not null: {merged_data['host_ids'].notna().sum()}")
     
     context.log.info(f"Merged dataset contains {len(merged_data)} records")
     
@@ -76,7 +85,7 @@ def pathogen_classifier_asset(
     unknown_count = len(unknown_pathogens)
     total_count = known_count + unknown_count
     
-    context.log.info(f"Classification results:")
+    context.log.info(f"classification results:")
     context.log.info(f"  Known pathogens: {known_count} ({known_count/total_count*100:.1f}%)")
     context.log.info(f"  Unknown pathogens: {unknown_count} ({unknown_count/total_count*100:.1f}%)")
     context.log.info(f"  Total classified: {total_count}")
