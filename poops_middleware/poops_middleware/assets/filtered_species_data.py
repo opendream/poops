@@ -44,12 +44,31 @@ def filtered_species_data(context, combined_taxonomic_data, sequencing_summary_m
 
         merged_with_qc = pd.merge(
             combined_taxonomic_data,
-            sequencing_summary_metrics[["sample_name", "total_reads", "water_control"]],
+            sequencing_summary_metrics[["sample_name", 
+                                        "total_reads", 
+                                        "water_control",
+                                        "host_organism",
+                                        "quality_control",
+                                        "sample_type",
+                                        "collection_date",
+                                        "collection_location",
+                                        "infection_class", 
+                                        "sequencer",
+                                        "Sample ID",    
+                                        "passed_filters",
+                                        "passed_filters_percent",
+                                        "total_ercc_reads"]],
             left_on="sample_name",
             right_on="sample_name",
             how="left",
         )
 
+        # Automatically convert columns to best possible dtypes
+        merged_with_qc = merged_with_qc.convert_dtypes()
+
+        # print the first row for debugging
+        context.log.info(f"First row:\n{merged_with_qc.head(1).to_string(index=False)}")
+    
         context.log.info(
             f"Merged taxonomic data with sequencing metrics, resulting in {len(merged_with_qc)} records"
         )

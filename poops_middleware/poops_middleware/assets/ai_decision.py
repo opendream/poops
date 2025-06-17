@@ -19,7 +19,7 @@ TESTING_MODE = os.getenv("LLM_TESTING_MODE", "false").lower() == "true"
     required_resource_keys={"openai_client"},
     description="Uses OpenAI LLM to classify positive pathogen detections with parallel batch processing",
 )
-def pathogen_classification_llm_parallel(
+def ai_decision(
     context: AssetExecutionContext,
     positive_detection_asset: pd.DataFrame,
     known_pathogen_asset: pd.DataFrame,
@@ -37,50 +37,19 @@ def pathogen_classification_llm_parallel(
         known_pathogen_asset: Known pathogens with full detection metrics
 
     Returns:
-        DataFrame with LLM classification results
+        DataFrame with LLM decision results
     """
     context.log.info(
-        f"Starting parallel LLM classification for {len(positive_detection_asset)} positive detections"
+        f"Starting parallel LLM decision for {len(positive_detection_asset)} positive detections"
     )
 
     # Load the prompt
-    original_prompt_path = os.path.join(os.path.dirname(__file__), "..", "prompt.txt")
-    with open(original_prompt_path, "r") as f:
+    known_prompt_path = os.path.join(os.path.dirname(__file__), "..", "prompts/known_pathogen_prompt.txt")
+    with open(known_prompt_path, "r") as f:
         system_prompt = f.read()
-
-    # Enrich positive detections with full metrics from known_pathogen_asset
-    metric_columns = [
-        "tax_id",
-        "sample_name",
-        "nt_count",
-        "nt_rpm",
-        "nt_contigs",
-        "nr_count",
-        "nr_rpm",
-        "nr_contigs",
-        "nt_z_score",
-        "nt_percent_identity",
-        "nt_alignment_length",
-        "nt_e_value",
-        "water_control",
-    ]
 
     # Convert tax_id to string for merging
     positive_detection_asset["tax_id"] = positive_detection_asset["tax_id"].astype(str)
-    known_pathogen_asset["tax_id"] = known_pathogen_asset["tax_id"].astype(str)
-
-    # Get available columns from known_pathogen_asset
-    available_columns = [
-        col for col in metric_columns if col in known_pathogen_asset.columns
-    ]
-    context.log.info(f"Enriching with columns: {available_columns}")
-
-    enriched_data = pd.merge(
-        positive_detection_asset,
-        known_pathogen_asset[available_columns],
-        on=["tax_id", "sample_name"],
-        how="left",
-    )
 
     # Get configuration from OpenAI resource
     openai_client = context.resources.openai_client
@@ -88,7 +57,7 @@ def pathogen_classification_llm_parallel(
     max_concurrent = openai_client.max_concurrent_requests
 
     # Group detections by pathogen name for intelligent batching
-    grouped_data = enriched_data.groupby('name', group_keys=False)
+    grouped_data = positive_detection_asset.groupby('name', group_keys=False)
     
     # Collect all groups and sort by group size (process larger groups first)
     pathogen_groups = [(name, group) for name, group in grouped_data]
@@ -171,12 +140,12 @@ def pathogen_classification_llm_parallel(
 
     # Log summary statistics
     context.log.info(
-        f"Parallel classification complete. Processed {len(results_df)} detections using {max_concurrent} concurrent workers"
+        f"Parallel decision complete. Processed {len(results_df)} detections using {max_concurrent} concurrent workers"
     )
 
     if not results_df.empty:
         call_counts = results_df["final_call"].value_counts()
-        context.log.info("Classification summary:")
+        context.log.info("decision summary:")
         for call, count in call_counts.items():
             context.log.info(f"  {call}: {count} ({count/len(results_df)*100:.1f}%)")
 

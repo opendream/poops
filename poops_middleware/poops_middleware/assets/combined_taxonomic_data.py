@@ -32,7 +32,7 @@ def combined_taxonomic_data(context: AssetExecutionContext):
     for file in csv_files:
         context.log.info(f"Reading file: {file}")
         try:
-            df = pd.read_csv(file)
+            df = pd.read_csv(file, dtype_backend='numpy_nullable')
             df["sample_name"] = Path(file).stem
             dfs.append(df)
             context.log_event(

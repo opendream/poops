@@ -23,7 +23,7 @@ def sequencing_summary_metrics(context):
         return pd.DataFrame()
 
     context.log.info(f"Loading sequencing metrics from {metrics_path}")
-    metrics_df = pd.read_csv(metrics_path)
+    metrics_df = pd.read_csv(metrics_path, dtype_backend='numpy_nullable')
 
     # Clean sample names to match taxonomic data format
     # Remove suffixes like _S28, _S25, etc. from sample_name column

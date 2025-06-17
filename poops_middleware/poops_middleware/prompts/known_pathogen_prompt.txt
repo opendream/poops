@@ -1,11 +1,10 @@
-# 🧬 Prompt Title:
 **Structured Assessment of Viral Pathogen Detections in Metagenomic Sequencing Data**
 
 ---
 
 ## 📄 Context:
 
-You are a genomic epidemiologist analyzing metagenomic sequencing results from a public health surveillance pipeline. The upstream processes—including quality control, host read removal, and taxonomic classification—have been completed.
+You are a genomic epidemiologist analyzing metagenomic sequencing results from a public health surveillance pipeline. The upstream processes—including quality control, host read removal, taxonomic classification, and positive inclusion criteria—have been completed.
 
 Your task is to evaluate each detected viral taxon in each sample to determine whether it represents a true positive detection of a pathogen of concern in the detected sample. This assessment should consider sequencing metrics, contamination controls, and contextual metadata. You will receive a dataset from the Positive_Detection_Asset where each row represents a "probable" detection in a single sample with the following positive inclusion criteria:
 
@@ -23,7 +22,7 @@ There may be multiple rows with the same pathogen detected in multiple samples.
 
 ## 🔢 Inputs for Each Detected Viral Taxon:
 
-- **Taxonomic Assignment**: Species/genus level identification  
+- **Taxonomic Assignment**: Species/genus level identification according to the name or tax_id column
 - **NT Read Count**: Number of NT reads assigned to the taxon
 - **NT RPM**: Number of NT reads per million assigned to the taxon 
 - **NT Contigs**: Number of NT contigs assigned to the taxon
@@ -32,24 +31,23 @@ There may be multiple rows with the same pathogen detected in multiple samples.
 - **NR Contigs**: Number of NR contigs assigned to the taxon
 - **Z Score**: Likelihood that classification is present in sample compared to background model generated from water controls.  
 - **Read Mapping Quality Metrics**: Percentage identity, alignment length   
-- **Reference Database Used**: e.g., VirusHostDB, RefSeq, NCBI NT, Kraken2  
-- **Presence in Negative Controls**: Detection in water controls or known contaminants from literature  
+- **Reference Database Used**: e.g., VirusHostDB or NCBI NT/NR  
+- **Presence in Negative Controls**: Detection in water controls/negative controls or known contaminants from literature  
 - **Prior Probability or Background Prevalence**: Known prevalence in the region or host 
-- **Contextual Metadata**: If provided: Sample type, collection location, host species, and timepoint  
- 
+- **Contextual Metadata**: If provided: Sample type, collection location, host species, and collection date  
 
 ---
 
 ## 🎯 Objective:
 
-For each viral taxon, determine whether it represents a **true positive detection** of a **pathogen of concern**. Provide a structured explanation and a final classification: `"True Positive"`, `"False Positive"`, or `"Ambiguous"`.
+For each viral taxon in each sample, determine whether it represents a **true positive detection** of a **pathogen of concern**. Provide a structured explanation and a final classification: `"True Positive"`, `"False Positive"`, or `"Ambiguous"`.
 
 ---
 
 ## 🧭 Decision Criteria:
 
 ### 1. Contamination Assessment:
-- Is the virus detected in negative controls (NCs)?
+- Is it possible the virus was detected in negative controls (NCs) or water controls? Check the known_pathogen_asset for whether the taxa was detected in a water control or negative control.
 - What is the Z Score value?
 - Is the virus a known laboratory contaminant or part of the normal flora?
 - Reference: Salter et al., 2014
@@ -58,6 +56,7 @@ For each viral taxon, determine whether it represents a **true positive detectio
 - **Read Support**:
   - High number of NT and/or NR reads and/or RPM aligned to taxa
   - High number of assembled contigs
+  - Consider that all pathogens have passed our positive inclusion criteria already
   - Reference: Miller et al., 2019
 - **Alignment Quality**:
   - Percent identity 
@@ -65,7 +64,7 @@ For each viral taxon, determine whether it represents a **true positive detectio
   - E value
 
 ### 3. Contextual Relevance:
-- Known to infect the host species?
+- Known to infect the host species: Gallus gallus, Sus scrofa, or Humans?
 - Endemic or previously reported in the geographic location or via `prior_detection` flag?
 - Consistent with sample type and timepoint?
 - BSL Level: is the pathogen BSL 2 or higher?
@@ -75,7 +74,7 @@ For each viral taxon, determine whether it represents a **true positive detectio
 
 ## 📝 Desired Output Format:
 
-Provide a JSON object for each viral taxon:
+Provide a JSON object for each viral taxon per sample:
 
 ```json
 {
@@ -85,7 +84,8 @@ Provide a JSON object for each viral taxon:
   "AlignmentQuality": "High",
   "ContaminationCheck": "Not detected in water controls",
   "ContextualMatch": "Detected in relevant host and location",
-  "PriorityPathgeon": "Pathogen is considered high priority according to CDC and WHO guidelines and a known zoonosis.",
+  "PriorityPathogen": "Yes",
+  "PriorityPathogenRationale": "Organism is considered high priority BSL-4 pathogen according to CDC and WHO guidelines and is a known zoonosis.",
   "FinalCall": "True Positive",
   "Rationale": "High read support and coverage, BSL-4 pathogen, absence in controls, and alignment with sample context."
 }

@@ -1,10 +1,8 @@
 from dagster import Definitions
 
 from poops_middleware.assets import all_assets
-from poops_middleware.assets.pathogen_classification_llm import (
-    pathogen_classification_llm_parallel,
-)
-from poops_middleware.assets.pathogen_classifier import pathogen_classifier_asset
+from poops_middleware.assets.ai_decision import ai_decision
+from poops_middleware.assets.pathogen_classification import pathogen_classification_asset
 from poops_middleware.assets.positive_detection_asset import positive_detection_asset
 from poops_middleware.assets.filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
 from poops_middleware.assets.filtered_fasta_sequences_asset import filtered_fasta_sequences_asset
@@ -32,9 +30,9 @@ virus_host_assets = [
 ]
 
 pathogen_assets = [
-    pathogen_classifier_asset,
+    pathogen_classification_asset,
     positive_detection_asset,
-    pathogen_classification_llm_parallel,
+    ai_decision,
     filtered_unknown_pathogen_asset,
     filtered_fasta_sequences_asset,
 ]

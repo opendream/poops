@@ -2,7 +2,7 @@ import pandas as pd
 from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
-from .pathogen_classifier import pathogen_classifier_asset
+from .pathogen_classification import pathogen_classification_asset
 
 
 @asset(
@@ -14,7 +14,7 @@ def positive_detection_asset(
     context: AssetExecutionContext, known_pathogen_asset: pd.DataFrame
 ) -> pd.DataFrame:
     """
-    Creates a positive detection list for known pathogens that meet the inclusion criteria.
+    Creates a positive detection list for known pathogens that meet the positive inclusion criteria.
 
     Applies positive inclusion criteria to known pathogens and adds decision,
     confidence, and source columns to create the positive detection dataset.
@@ -73,18 +73,6 @@ def positive_detection_asset(
     # Add required columns
     positive_detections["confidence"] = "H"  # High confidence for known pathogens
     positive_detections["source"] = "known_pathogen_wf" # Source of the detection
-
-    # Select only required columns
-    output_columns = [
-        "sample_name",
-        "tax_id",
-        "name",
-        "category",
-        "confidence",
-        "source",
-    ]
-
-    positive_detections = positive_detections[output_columns]
 
     # Log statistics
     total_known = len(known_pathogen_asset)
