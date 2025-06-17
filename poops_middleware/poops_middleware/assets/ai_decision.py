@@ -44,7 +44,7 @@ def ai_decision(
     )
 
     # Load the prompt
-    known_prompt_path = os.path.join(os.path.dirname(__file__), "..", "/prompts/known_pathogen_prompt.txt")
+    known_prompt_path = os.path.join(os.path.dirname(__file__), "..", "prompts/known_pathogen_prompt.txt")
     with open(known_prompt_path, "r") as f:
         system_prompt = f.read()
 
