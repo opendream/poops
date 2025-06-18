@@ -68,7 +68,7 @@ For each viral taxon in each sample, determine whether it represents a **true po
 - Endemic or previously reported in the geographic location?
 - Consistent with sample type and timepoint?
 - BSL Level: is the pathogen BSL 2 or higher?
-- Does existing research suggest this is a pathogen of concern?
+- Does existing research or CDC/WHO/FAO/WOAH guidelines suggest this is a pathogen of concern?
 - **Pipeline Workflow**: Consider that these contigs are from the Known Pathogen Workflow were taxonomically identified as known pathogens from our reference database.
 
 
@@ -87,7 +87,7 @@ Provide a JSON object for each viral taxon per sample:
   "ContaminationCheck": "Not detected in water controls",
   "ContextualMatch": "Detected in relevant host and location",
   "PriorityPathogen": "Yes",
-  "PriorityPathogenRationale": "Organism is considered high priority BSL-4 pathogen according to CDC and WHO guidelines and is a known zoonosis.",
+  "PriorityPathogenRationale": "Organism is considered high priority BSL-4 pathogen according to CDC/WHO/FAO/WOAH guidelines and is a known zoonosis.",
   "FinalCall": "True Positive",
   "Rationale": "High read support and coverage, BSL-4 pathogen, absence in controls, and alignment with sample context."
 }
