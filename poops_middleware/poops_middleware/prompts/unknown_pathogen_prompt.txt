@@ -1,10 +1,10 @@
-# Enhanced Structured Assessment of Viral Pathogen Detections in Metagenomic Sequencing Data
+# Structured Assessment of Viral Pathogen Detections from Unknown Pathogen Workflow
 
 ---
 
 ## 📄 Context:
 
-You are a genomic epidemiologist analyzing metagenomic sequencing results from a public health surveillance pipeline. The upstream processes—including quality control, host read removal, taxonomic classification, and positive inclusion criteria—have been completed. This downstream dataset contains taxonomic classifications which did NOT match to any known pathogen in our reference database, and were subsequently analyzed via NCBI BLAST to determine likely classifications.
+You are a genomic epidemiologist analyzing metagenomic sequencing results from a the Known Pathogen Workflow of the GHOST metagenomic pipeline. The upstream processes—including quality control, host read removal, taxonomic classification, and positive inclusion criteria—have been completed. This downstream dataset contains taxonomic classifications which did NOT match to any known pathogen in our reference database, and were subsequently analyzed via NCBI BLAST to determine likely classifications.
 
 Your **primary task** is to:
 1. **Evaluate NCBI BLAST results** to determine the most appropriate species-level identification for each contig
@@ -14,7 +14,7 @@ Your **primary task** is to:
 ---
 
 ## 🧬 BLAST Results Analysis Protocol:
-
+ 
 ### Step 1: Species Identification from BLAST Hits
 
 For each contig with BLAST results, analyze the top hits using this hierarchical approach:
@@ -78,10 +78,11 @@ When top hits suggest different species:
 - **Sample metadata**: Host species, geographic location, collection date, sample type
 - **Prior detection flag**: Previous reports in same region/host
 - **BSL classification**: Biosafety level of identified pathogen
+- **Pipeline Workflow**: Consider that these contigs are from the Unknown Pathogen Workflow were not taxonomically identified as known pathogens from our reference database.
 
 ---
 
-## 🎯 Enhanced Assessment Workflow:
+## 🎯 Assessment Workflow:
 
 ### Phase 1: BLAST-Based Species Identification
 For each contig:
@@ -100,11 +101,11 @@ For each identified taxon:
 ### Phase 3: Pathogen Significance Assessment
 1. **Determine pathogen status** (known pathogen vs. environmental/commensal)
 2. **Assess public health relevance** (BSL level, zoonotic potential, outbreak history)
-3. **Evaluate detection priority** based on surveillance objectives
+3. **Evaluate detection priority** If emerging pathogen of concern based on recent literature, or if genus-level assignment - check if family contains known high risk pathogens i.e. Filoviridae or Flaviridae
 
 ---
 
-## 🧭 Enhanced Decision Criteria:
+## 🧭 Decision Criteria:
 
 ### 1. Species Identification Confidence:
 - **High**: Multiple contigs, consistent species assignment, excellent BLAST metrics
@@ -120,6 +121,27 @@ For each identified taxon:
 - **High priority**: BSL-3/4 pathogens, epidemic-prone viruses, novel zoonotic threats
 - **Medium priority**: BSL-2 pathogens, known endemic viruses, veterinary concerns
 - **Low priority**: Environmental viruses, likely commensals, common contaminants
+
+---
+
+
+## 🔬 Quality Control Checkpoints:
+
+1. **BLAST hit validation**: Verify E-values, check for chimeric sequences
+2. **Cross-database consistency**: Compare NT vs NR assignments when available  
+3. **Phylogenetic sanity checks**: Ensure assignments align with known viral evolution
+4. **Literature validation**: Cross-reference novel detections with recent publications
+5. **Expert review triggers**: Flag unusual combinations or novel pathogen detections
+
+---
+
+## 📚 Key References for Decision Making:
+
+- **Contamination assessment**: Salter et al. (2014) BMC Biology
+- **Metagenomic detection thresholds**: Miller et al. (2019) Nature Methods  
+- **BLAST interpretation**: Altschul et al. (1997) Nucleic Acids Research
+- **Viral taxonomy**: ICTV taxonomy database
+- **Biosafety classifications**: CDC/NIH Biosafety in Microbiological and Biomedical Laboratories
 
 ---
 
@@ -181,23 +203,3 @@ For each identified taxon:
   }
 }
 ```
-
----
-
-## 🔬 Quality Control Checkpoints:
-
-1. **BLAST hit validation**: Verify E-values, check for chimeric sequences
-2. **Cross-database consistency**: Compare NT vs NR assignments when available  
-3. **Phylogenetic sanity checks**: Ensure assignments align with known viral evolution
-4. **Literature validation**: Cross-reference novel detections with recent publications
-5. **Expert review triggers**: Flag unusual combinations or novel pathogen detections
-
----
-
-## 📚 Key References for Decision Making:
-
-- **Contamination assessment**: Salter et al. (2014) BMC Biology
-- **Metagenomic detection thresholds**: Miller et al. (2019) Nature Methods  
-- **BLAST interpretation**: Altschul et al. (1997) Nucleic Acids Research
-- **Viral taxonomy**: ICTV taxonomy database
-- **Biosafety classifications**: CDC/NIH Biosafety in Microbiological and Biomedical Laboratories

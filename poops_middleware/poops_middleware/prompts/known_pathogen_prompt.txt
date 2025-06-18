@@ -1,10 +1,10 @@
-**Structured Assessment of Viral Pathogen Detections in Metagenomic Sequencing Data**
+# Structured Assessment of Viral Pathogen Detections from Known Pathogen Workflow**
 
 ---
 
 ## 📄 Context:
 
-You are a genomic epidemiologist analyzing metagenomic sequencing results from a public health surveillance pipeline. The upstream processes—including quality control, host read removal, taxonomic classification, and positive inclusion criteria—have been completed.
+You are a genomic epidemiologist analyzing metagenomic sequencing results from the Unknown Pathogen Workflow of the GHOST metagenomic pipeline. The upstream processes—including quality control, host read removal, taxonomic classification, and positive inclusion criteria—have been completed.
 
 Your task is to evaluate each detected viral taxon in each sample to determine whether it represents a true positive detection of a pathogen of concern in the detected sample. This assessment should consider sequencing metrics, contamination controls, and contextual metadata. You will receive a dataset from the Positive_Detection_Asset where each row represents a "probable" detection in a single sample with the following positive inclusion criteria:
 
@@ -65,10 +65,12 @@ For each viral taxon in each sample, determine whether it represents a **true po
 
 ### 3. Contextual Relevance:
 - Known to infect the host species: Gallus gallus, Sus scrofa, or Humans?
-- Endemic or previously reported in the geographic location or via `prior_detection` flag?
+- Endemic or previously reported in the geographic location?
 - Consistent with sample type and timepoint?
 - BSL Level: is the pathogen BSL 2 or higher?
 - Does existing research suggest this is a pathogen of concern?
+- **Pipeline Workflow**: Consider that these contigs are from the Known Pathogen Workflow were taxonomically identified as known pathogens from our reference database.
+
 
 ---
 
