@@ -164,6 +164,7 @@ def process_batch_sync(
     # Prepare batch data for the prompt
     batch_data = []
     for idx, row in batch.iterrows():
+        # Enhanced detection data structure aligned with the updated prompt
         detection_data = {
             "Taxon": row["name"],
             "NT_ReadCount": row.get("nt_count", 0),
@@ -176,92 +177,73 @@ def process_batch_sync(
             "AlignmentMetrics": {
                 "PercentIdentity": row.get("nt_percent_identity", 0),
                 "AlignmentLength": row.get("nt_alignment_length", 0),
+                "E_Value": row.get("nt_e_value", 0),
             },
             "SampleMetadata": {
                 "SampleName": row["sample_name"],
+                "WaterControl": row.get("water_control", "Unknown"),
+                "HostOrganism": row.get("host_organism", "Unknown"),
+                "CollectionLocation": row.get("collection_location", "Unknown"),
+                "CollectionDate": row.get("collection_date", "Unknown"),
+                "SampleType": row.get("sample_type", "Unknown"),
             },
+            "TaxID": row.get("tax_id", ""),
+            "Category": row.get("category", "")
         }
         batch_data.append(detection_data)
 
     try:
-        # Add rate limiting delay
-        time.sleep(0.1)  # 100ms delay between requests
+        context.log.info(f"Processing batch {batch_num} with {len(batch_data)} detections")
         
-        # Call OpenAI API with batch
-        context.log.info(f"Analyzing batch {batch_num} with {len(batch_data)} detections")
-
-        openai_client = context.resources.openai_client
-        analyses = openai_client.analyze_pathogen_batch(system_prompt, batch_data)
-
+        # Get OpenAI client from resources
+        client = context.resources.openai_client
+        
+        # Use the batch analysis method from the OpenAI resource
+        analyses = client.analyze_pathogen_batch(system_prompt, batch_data)
+        
         # Process each analysis result
-        for j, (_, row) in enumerate(batch.iterrows()):
-            try:
-                # Get corresponding analysis result
-                if j < len(analyses):
-                    analysis = analyses[j]
-                    # Ensure analysis is a dictionary
-                    if not isinstance(analysis, dict):
-                        context.log.warning(
-                            f"Analysis result {j+1} is not a dictionary: {type(analysis)}"
-                        )
-                        analysis = {
-                            "FinalCall": "Error",
-                            "Rationale": f"Invalid analysis format: {str(analysis)[:100]}",
-                        }
-                else:
-                    context.log.warning(
-                        f"No analysis result for detection {j+1} in batch {batch_num}"
-                    )
-                    analysis = {
-                        "FinalCall": "Error",
-                        "Rationale": "No analysis returned",
-                    }
-
-                # Extract results from LLM response
-                result = {
-                    "sample_name": row["sample_name"],
-                    "tax_id": row["tax_id"],
-                    "taxon": analysis.get("Taxon", row["name"]),
-                    "category": row["category"],
-                    "final_call": analysis.get("FinalCall", "Ambiguous"),
-                    "rationale": analysis.get("Rationale", ""),
-                    "alignment_quality": analysis.get("AlignmentQuality", "Unknown"),
-                    "batch_num": batch_num,
-                }
-
-                results.append(result)
-
-            except Exception as e:
-                context.log.error(
-                    f"Error processing analysis result {j+1} in batch {batch_num}: {str(e)}"
-                )
-                # Add failed result with error
-                result = {
-                    "sample_name": row["sample_name"],
-                    "tax_id": row["tax_id"],
-                    "taxon": row["name"],
-                    "category": row["category"],
-                    "final_call": "Error",
-                    "rationale": f"Error processing result: {str(e)}",
-                    "alignment_quality": "Unknown",
-                    "batch_num": batch_num,
-                }
-                results.append(result)
-
+        for i, analysis in enumerate(analyses):
+            if i >= len(batch):  # Safety check
+                break
+                
+            row = batch.iloc[i]
+            
+            # Enhanced result extraction based on updated prompt structure
+            result = {
+                "sample_name": row["sample_name"],
+                "tax_id": row["tax_id"],
+                "taxon": analysis.get("Taxon", row["name"]),
+                "category": row["category"],
+                "final_call": analysis.get("FinalCall", "Ambiguous"),
+                "rationale": analysis.get("Rationale", ""),
+                "alignment_quality": analysis.get("AlignmentQuality", "Unknown"),
+                "contamination_check": analysis.get("ContaminationCheck", "Unknown"),
+                "contextual_match": analysis.get("ContextualMatch", "Unknown"),
+                "priority_pathogen": analysis.get("PriorityPathogen", "Unknown"),
+                "priority_pathogen_rationale": analysis.get("PriorityPathogenRationale", ""),
+                "batch_num": batch_num,
+            }
+            results.append(result)
+            
+        context.log.info(f"Successfully processed batch {batch_num} with {len(results)} results")
+        
     except Exception as e:
         context.log.error(f"Error processing batch {batch_num}: {str(e)}")
-        # Add failed results for entire batch
+        # For each row in the batch, add a fallback result with error indication
         for _, row in batch.iterrows():
-            result = {
+            results.append({
                 "sample_name": row["sample_name"],
                 "tax_id": row["tax_id"],
                 "taxon": row["name"],
                 "category": row["category"],
                 "final_call": "Error",
-                "rationale": f"Batch processing error: {str(e)}",
+                "rationale": f"Error during processing: {str(e)}",
                 "alignment_quality": "Unknown",
+                "contamination_check": "Unknown",
+                "contextual_match": "Unknown",
+                "priority_pathogen": "Unknown",
+                "priority_pathogen_rationale": "",
                 "batch_num": batch_num,
-            }
-            results.append(result)
+            })
 
     return results
