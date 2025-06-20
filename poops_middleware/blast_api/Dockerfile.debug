@@ -1,0 +1,12 @@
+# Debug Dockerfile to find BLAST executable location
+FROM ubuntu:22.04
+
+RUN apt-get update && apt-get install -y \
+    ncbi-blast+ \
+    && echo "=== BLAST executables location ===" \
+    && which blastn \
+    && ls -la /usr/bin/blast* \
+    && echo "=== BLAST version ===" \
+    && blastn -version \
+    && echo "=== Package info ===" \
+    && dpkg -L ncbi-blast+ | grep -E "bin/blast"
