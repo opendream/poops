@@ -1,0 +1,923 @@
+import os
+import pandas as pd
+import jinja2
+from pathlib import Path
+from typing import Dict, List, Any, Optional, Tuple
+from collections import defaultdict
+from datetime import datetime
+import uuid
+import subprocess
+import json
+from dotenv import load_dotenv
+from dagster import AssetExecutionContext, asset, Output, MetadataValue, Field
+
+from ..partitions import batch_partitions
+from ..resources.openai_resource import OpenAIResource
+
+# Load environment variables
+load_dotenv()
+
+@asset(
+    partitions_def=batch_partitions,
+    io_manager_key="batch_csv_io_manager",  # Using existing CSV IO manager for simplicity
+    description="Generates a markdown report from AI decision results and converts to PDF",
+    required_resource_keys={"openai_client"}
+)
+def report_generator(
+    context: AssetExecutionContext,
+    ai_decision: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Generates a comprehensive markdown report from AI decision results and converts to PDF.
+    
+    This asset performs the following:
+    1. Processes AI decision data into a structured format
+    2. Uses OpenAI's LLM to generate expert content for the report sections
+    3. Renders a Markdown report using a template with the LLM-generated content
+    4. Converts the Markdown to PDF using pandoc (with fallback options)
+    5. Returns metadata about the generated reports
+    
+    If the LLM generation fails, it falls back to template-based generation.
+    
+    Args:
+        context: Dagster execution context
+        ai_decision: DataFrame with AI decision results
+        
+    Returns:
+        DataFrame with report metadata including file paths
+    """
+    # Handle empty input
+    if ai_decision is None or ai_decision.empty:
+        context.log.warning("No AI decision data available. Generating empty report.")
+        return generate_empty_report(context)
+
+    batch_id = context.partition_key
+    
+    output_dir, reports_dir = get_output_directory(context)
+    
+    context.log.info(f"Generating report for batch {batch_id} with {len(ai_decision)} entries")
+    
+    # Process the data for the report
+    processed_data = process_decision_data(ai_decision, batch_id)
+    
+    # Load the report generator prompt
+    report_prompt = load_prompt_from_file(context, "report_generator_prompt")
+    
+    # Format the data for the LLM
+    llm_input_data = format_data_for_llm(processed_data)
+    
+    context.log.info("Generating report content using LLM")
+    
+    # Use OpenAI to generate the report content
+    openai_client = context.resources.openai_client
+    
+    try:
+        markdown_content = generate_report_with_llm(
+            openai_client=openai_client,
+            system_prompt=report_prompt,
+            report_data=llm_input_data,
+            context=context
+        )
+    except Exception as e:
+        context.log.error(f"Error generating report with LLM: {str(e)}")
+        context.log.info("Falling back to template-based report generation")
+        
+        # Fall back to template-based generation if LLM fails
+        template_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
+            "templates", 
+            "ghost_report_template.md"
+        )
+        
+        context.log.info(f"Looking for template at: {template_path}")
+        
+        if not os.path.exists(template_path):
+            context.log.error(f"Could not find template at {template_path}")
+            raise FileNotFoundError(f"Template not found: {template_path}")
+        
+        with open(template_path, 'r') as f:
+            template_content = f.read()
+        
+        # Render the template with Jinja2 as fallback
+        markdown_content = render_markdown_template(template_content, processed_data)
+    
+    # Generate output file paths
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    md_output_file = os.path.join(reports_dir, f"batch_{batch_id}_report_{timestamp}.md")
+    pdf_output_file = os.path.join(reports_dir, f"batch_{batch_id}_report_{timestamp}.pdf")
+    
+    # Write markdown to file
+    with open(md_output_file, 'w') as f:
+        f.write(markdown_content)
+    
+    context.log.info(f"Markdown report generated: {md_output_file}")
+    
+    # Convert markdown to PDF using pandoc
+    try:
+        context.log.info(f"Converting markdown to PDF using pandoc...")
+        
+        # Check if pandoc is installed
+        try:
+            pandoc_version = subprocess.run(
+                ["pandoc", "--version"], 
+                capture_output=True, 
+                text=True, 
+                check=True
+            )
+            context.log.info(f"Using pandoc: {pandoc_version.stdout.splitlines()[0]}")
+        except (subprocess.SubprocessError, FileNotFoundError):
+            context.log.error("Pandoc not found in PATH. Please install pandoc.")
+            context.log.info("Installation on macOS: brew install pandoc")
+            context.log.info("Installation on Linux: apt-get install pandoc or equivalent")
+            raise FileNotFoundError("Pandoc executable not found")
+        
+        # Only use xelatex from MacTeX for PDF generation
+        context.log.info(f"Generating PDF with XeLaTeX (MacTeX)...")
+        
+        pdf_generated = False
+        last_error = None
+        
+        try:
+            process = subprocess.run([
+                "pandoc", 
+                md_output_file, 
+                "-o", pdf_output_file, 
+                "--pdf-engine=xelatex", 
+                "-V", "geometry:margin=1in",
+                "-V", "mainfont:Helvetica",
+                "-V", "monofont:Menlo"
+            ], capture_output=True, text=True, check=False)
+            
+            if process.returncode == 0:
+                context.log.info("PDF generated successfully with XeLaTeX")
+                pdf_generated = True
+            else:
+                error_msg = process.stderr.strip() if process.stderr else f"Exit code: {process.returncode}"
+                context.log.warning(f"XeLaTeX failed: {error_msg}")
+                last_error = f"Error with XeLaTeX: {error_msg}"
+                
+                # Check for common issues with XeLaTeX
+                if "not found" in error_msg.lower() or "executable" in error_msg.lower():
+                    context.log.info("XeLaTeX not found. Please install MacTeX with: brew install --cask mactex")
+                elif "missing" in error_msg.lower() and "file" in error_msg.lower():
+                    context.log.info("XeLaTeX is missing required files. Try reconfiguring your MacTeX installation:")
+                    context.log.info("  1. Reinstall with: brew install --cask mactex")
+                    context.log.info("  2. Ensure it's in your PATH: echo $PATH")
+        except Exception as e:
+            context.log.warning(f"Error trying XeLaTeX: {str(e)}")
+            last_error = str(e)
+        
+        if not pdf_generated:
+            # Final fallback - just copy the markdown file with a .pdf extension as a placeholder
+            # User will need to manually convert later
+            context.log.warning("All PDF engines failed. Creating a placeholder PDF file.")
+            context.log.error(f"Last error encountered: {last_error}")
+            context.log.info(f"To generate PDF manually, run: pandoc {md_output_file} -o {pdf_output_file}")
+            
+            # Copy markdown content to a placeholder file with .pdf extension
+            with open(pdf_output_file, 'w') as f:
+                f.write("PDF GENERATION FAILED - SEE MARKDOWN FILE\n\n")
+                f.write(f"To generate PDF manually:\n1. Install pandoc and a PDF engine like XeLaTeX\n")
+                f.write(f"2. Run: pandoc {md_output_file} -o {pdf_output_file} --pdf-engine=xelatex\n\n")
+                f.write("====== REPORT CONTENT (MARKDOWN) ======\n\n")
+                f.write(markdown_content)
+            
+            context.log.info(f"Created placeholder PDF file with instructions: {pdf_output_file}")
+            pdf_generated = False
+        else:
+            context.log.info(f"PDF report generated: {pdf_output_file}")
+            pdf_generated = True
+            
+    except Exception as e:
+        context.log.error(f"Failed to generate PDF: {str(e)}")
+        context.log.info("Please ensure pandoc is installed:")
+        context.log.info("  macOS: brew install pandoc")
+        context.log.info("  Linux: apt-get install pandoc or equivalent") 
+        context.log.info("Additionally, please install MacTeX (which includes XeLaTeX):")
+        context.log.info("  macOS: brew install --cask mactex")
+        context.log.info("  Linux: apt-get install texlive")
+        context.log.info("The markdown report is still available for viewing")
+        pdf_generated = False
+    
+    # Create output DataFrame for batch_csv_io_manager compatibility
+    result_df = pd.DataFrame([{
+        "report_batch_id": batch_id,
+        "markdown_path": md_output_file,
+        "pdf_path": pdf_output_file if pdf_generated else "PDF generation failed",
+        "sample_count": processed_data["total_samples"],
+        "positive_detections": processed_data["positive_detections"],
+        "generation_timestamp": datetime.now().isoformat(),
+        "analysis_id": processed_data["analysis_id"]
+    }])
+    
+    # Add metadata to asset
+    context.add_output_metadata({
+        "markdown_path": MetadataValue.path(md_output_file),
+        "pdf_path": MetadataValue.path(pdf_output_file) if pdf_generated else MetadataValue.text("PDF generation failed"),
+        "sample_count": MetadataValue.int(processed_data["total_samples"]),
+        "positive_detections": MetadataValue.int(processed_data["positive_detections"]),
+        "markdown_preview": MetadataValue.md(f"[View Markdown Report]({md_output_file})"),
+        "pdf_preview": MetadataValue.md(f"[View PDF Report]({pdf_output_file})") if pdf_generated else MetadataValue.md("PDF generation failed")
+    })
+    
+    return result_df
+
+
+def generate_empty_report(context: AssetExecutionContext) -> pd.DataFrame:
+    """Generate an empty report when no data is available."""
+    batch_id = context.partition_key
+    
+    output_dir, reports_dir = get_output_directory(context)
+    
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    md_output_file = os.path.join(reports_dir, f"batch_{batch_id}_empty_report_{timestamp}.md")
+    
+    analysis_id = str(uuid.uuid4())
+    
+    empty_markdown = """
+# 🧬 Ghost MGS Pipeline Report
+
+## 🧾 Batch Overview
+- **Batch ID:** {batch_id}
+- **Analysis Date:** {date}
+- **Samples Analyzed:** 0
+
+---
+
+## 📊 Summary of Findings
+
+No pathogen detections were found in this batch.
+
+---
+
+## 📈 Confidence & Quality
+
+No data available.
+
+---
+
+## 🔧 Recommendations
+
+No specific recommendations are available for this batch.
+
+---
+
+## 📚 Technical Notes
+
+- Platform: Ghost MGS Pipeline
+- Pipeline: GHOST MGS Pipeline v1.0
+
+---
+
+## 📞 Contact
+
+- Support: support@ghostbio.tech
+
+*Generated: {datetime}*  
+*Analysis ID: {analysis_id}*
+    """.format(
+        batch_id=batch_id,
+        date=datetime.now().strftime("%Y-%m-%d"),
+        datetime=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        analysis_id=analysis_id
+    )
+    
+    with open(md_output_file, 'w') as f:
+        f.write(empty_markdown)
+    
+    # Create output DataFrame for batch_csv_io_manager compatibility
+    result_df = pd.DataFrame([{
+        "report_batch_id": batch_id,
+        "markdown_path": md_output_file,
+        "pdf_path": "No PDF generated - empty report",
+        "sample_count": 0,
+        "positive_detections": 0,
+        "generation_timestamp": datetime.now().isoformat(),
+        "analysis_id": analysis_id
+    }])
+    
+    # Add metadata to asset
+    context.add_output_metadata({
+        "markdown_path": MetadataValue.path(md_output_file),
+        "sample_count": MetadataValue.int(0),
+        "positive_detections": MetadataValue.int(0),
+        "markdown_preview": MetadataValue.md(f"[View Empty Report]({md_output_file})"),
+    })
+    
+    return result_df
+
+
+def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
+    """
+    Process AI decision data into a structured format for the report.
+    This creates a standardized data structure for both template-based rendering
+    and LLM-based report generation.
+    
+    Args:
+        df: DataFrame containing AI decision results
+        batch_id: Batch identifier
+        
+    Returns:
+        Dictionary with processed data for the markdown template
+    """
+    # Convert to dictionary for easier processing
+    df_dict = df.to_dict('records')
+    
+    # Group by sample
+    samples = defaultdict(list)
+    for row in df_dict:
+        samples[row['sample_name']].append(row)
+    
+    # Process each sample
+    processed_samples = []
+    positive_detections = 0
+    samples_with_detections = 0
+    
+    # Track confidence levels
+    high_confidence = 0
+    moderate_confidence = 0
+    ambiguous_detections = 0
+    
+    # Track pathogen occurrences
+    pathogen_counts = defaultdict(int)
+    sample_pathogen_counts = defaultdict(int)
+    
+    for sample_name, detections in samples.items():
+        # Group by genus
+        genus_groups = defaultdict(list)
+        sample_true_positives = 0
+        
+        for detection in detections:
+            # Extract genus from taxon name
+            taxon_parts = detection['taxon'].split()
+            genus = taxon_parts[0] if taxon_parts else "Unknown"
+            
+            # Add genus to detection data
+            detection['genus'] = genus
+            genus_groups[genus].append(detection)
+            
+            # Count true positives and confidence levels
+            if detection['final_call'] == 'True Positive':
+                sample_true_positives += 1
+                high_confidence += 1
+                positive_detections += 1
+                pathogen_counts[detection['taxon']] += 1
+            elif detection['final_call'] == 'Ambiguous':
+                ambiguous_detections += 1
+            else:  # Likely False Positive
+                moderate_confidence += 1
+        
+        if sample_true_positives > 0:
+            samples_with_detections += 1
+            sample_pathogen_counts[sample_name] = sample_true_positives
+        
+        # Prepare genus groups list
+        genus_list = []
+        for genus, genus_detections in genus_groups.items():
+            genus_list.append({
+                'name': genus,
+                'pathogens': sorted(genus_detections, 
+                                   key=lambda x: confidence_score(x['final_call']), 
+                                   reverse=True)
+            })
+        
+        # Find top pathogen for this sample
+        top_pathogen = "None"
+        top_confidence = "None"
+        if genus_list and genus_list[0]['pathogens']:
+            top_path = genus_list[0]['pathogens'][0]
+            top_pathogen = top_path['taxon']
+            top_confidence = top_path['final_call']
+        
+        # Add to processed samples list
+        processed_samples.append({
+            'name': sample_name,
+            'groups': genus_list,
+            'total_detections': len(detections),
+            'top_pathogen': top_pathogen,
+            'top_confidence': top_confidence,
+            'clinical_relevance': get_clinical_relevance(genus_list)
+        })
+    
+    # Sort samples by detection count (most detections first)
+    processed_samples.sort(key=lambda x: x['total_detections'], reverse=True)
+    
+    # Get top pathogen overall
+    top_pathogen = "None"
+    top_pathogen_count = 0
+    if pathogen_counts:
+        top_pathogen, top_pathogen_count = max(pathogen_counts.items(), key=lambda x: x[1])
+    
+    # Count samples with multiple hits
+    multi_pathogen_samples = sum(1 for count in sample_pathogen_counts.values() if count > 1)
+    
+    # Get unique pathogen categories
+    pathogen_categories = set()
+    for row in df_dict:
+        if row.get('category'):
+            pathogen_categories.add(row['category'])
+    
+    # Calculate percentages
+    total_confidence = high_confidence + moderate_confidence + ambiguous_detections
+    high_pct = (high_confidence / total_confidence * 100) if total_confidence > 0 else 0
+    moderate_pct = (moderate_confidence / total_confidence * 100) if total_confidence > 0 else 0
+    ambiguous_pct = (ambiguous_detections / total_confidence * 100) if total_confidence > 0 else 0
+    
+    # Calculate average alignment quality
+    alignment_qualities = [
+        float(row.get('alignment_quality', 0)) 
+        for row in df_dict 
+        if row.get('alignment_quality', '').replace('.', '', 1).isdigit()
+    ]
+    avg_alignment_quality = sum(alignment_qualities) / len(alignment_qualities) if alignment_qualities else 0
+    
+    # Format pathogen categories
+    pathogen_categories_text = ", ".join(sorted(pathogen_categories)) if pathogen_categories else "None"
+    
+    # Generate unique analysis ID
+    analysis_id = str(uuid.uuid4())
+    
+    # Create basic findings for use in both LLM and template approaches
+    return {
+        'batch_id': batch_id,
+        'analysis_date': datetime.now().strftime("%Y-%m-%d"),
+        'total_samples': len(samples),
+        'samples': processed_samples,
+        'positive_detections': positive_detections,
+        'samples_with_detections': samples_with_detections,
+        'pathogen_categories': pathogen_categories_text,
+        'high_confidence': high_confidence,
+        'moderate_confidence': moderate_confidence,
+        'ambiguous_detections': ambiguous_detections,
+        'top_pathogen': top_pathogen,
+        'top_pathogen_count': top_pathogen_count,
+        'multi_pathogen_samples': multi_pathogen_samples,
+        'no_detection_samples': len(samples) - samples_with_detections,
+        'avg_alignment_quality': f"{avg_alignment_quality:.1f}",
+        'high_confidence_count': high_confidence,
+        'moderate_confidence_count': moderate_confidence,
+        'ambiguous_confidence_count': ambiguous_detections,
+        'high_pct': f"{high_pct:.1f}",
+        'moderate_pct': f"{moderate_pct:.1f}",
+        'ambiguous_pct': f"{ambiguous_pct:.1f}",
+        'report_datetime': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        'analysis_id': analysis_id,
+        
+        # Metadata fields
+        'platform': "Illumina",
+        'classifier_model': "LLM-enhanced",
+        'databases': "NCBI nr/nt",
+        'pipeline_description': "Next-generation metagenomic sequencing pipeline",
+        'analyst_name': "Ghost LLM", 
+        'support_contact': "support@ghostbio.tech",
+        
+        # These fields will be enhanced/replaced by LLM content
+        'high_risk_samples': get_high_risk_samples(processed_samples),
+        'high_risk_reason': get_high_risk_reason(processed_samples),
+        'high_risk_action': get_high_risk_action(processed_samples),
+        'confirmatory_targets': get_confirmatory_targets(processed_samples),
+        'confirmatory_method': "PCR or targeted sequencing",
+        'confirmatory_priority': "High for true positives",
+        'ambiguous_sample_list': get_ambiguous_samples(processed_samples),
+        'ambiguous_suggestions': "Additional sequencing with higher depth",
+        'contamination_note': get_contamination_note(processed_samples),
+    }
+
+
+def confidence_score(confidence_level: str) -> int:
+    """Map confidence level to numeric score for sorting."""
+    mapping = {
+        'Likely True Positive': 3,
+        'Ambiguous': 2,
+        'Likely False Positive': 1,
+        'Error': 0
+    }
+    return mapping.get(confidence_level, 0)
+
+
+def get_clinical_relevance(genus_groups: List[Dict]) -> str:
+    """Determine clinical relevance based on detections."""
+    has_true_positive = False
+    
+    for genus in genus_groups:
+        for pathogen in genus['pathogens']:
+            if pathogen['final_call'] == 'Likely True Positive':
+                if pathogen.get('priority_pathogen') == 'Yes':
+                    return "High"
+                has_true_positive = True
+    
+    return "Moderate" if has_true_positive else "Low"
+
+
+def get_high_risk_samples(samples: List[Dict]) -> str:
+    """Identify high risk samples."""
+    high_risk = []
+    
+    for sample in samples:
+        for group in sample['groups']:
+            for pathogen in group['pathogens']:
+                if (pathogen['final_call'] == 'Likely True Positive' and 
+                    pathogen.get('priority_pathogen') == 'Yes'):
+                    high_risk.append(sample['name'])
+                    break
+            if sample['name'] in high_risk:
+                break
+    
+    if high_risk:
+        return ", ".join(high_risk)
+    return "None identified"
+
+
+def get_high_risk_reason(samples: List[Dict]) -> str:
+    """Get reason for high risk designation."""
+    for sample in samples:
+        for group in sample['groups']:
+            for pathogen in group['pathogens']:
+                if (pathogen['final_call'] == 'Likely True Positive' and 
+                    pathogen.get('priority_pathogen') == 'Yes'):
+                    return f"Detection of {pathogen['taxon']} with high confidence"
+    
+    return "No high risk pathogens detected"
+
+
+def get_high_risk_action(samples: List[Dict]) -> str:
+    """Get recommended action for high risk samples."""
+    has_high_risk = False
+    
+    for sample in samples:
+        for group in sample['groups']:
+            for pathogen in group['pathogens']:
+                if (pathogen['final_call'] == 'Likely True Positive' and 
+                    pathogen.get('priority_pathogen') == 'Yes'):
+                    has_high_risk = True
+                    break
+            if has_high_risk:
+                break
+        if has_high_risk:
+            break
+    
+    if has_high_risk:
+        return "Immediate confirmatory testing and notification of relevant authorities"
+    return "No immediate action required"
+
+
+def get_confirmatory_targets(samples: List[Dict]) -> str:
+    """Get targets for confirmatory testing."""
+    targets = set()
+    
+    for sample in samples:
+        for group in sample['groups']:
+            for pathogen in group['pathogens']:
+                if pathogen['final_call'] == 'Likely True Positive':
+                    targets.add(pathogen['taxon'])
+    
+    if targets:
+        return ", ".join(sorted(targets))
+    return "None recommended"
+
+
+def get_ambiguous_samples(samples: List[Dict]) -> str:
+    """Get list of samples with ambiguous results."""
+    ambiguous = []
+    
+    for sample in samples:
+        has_ambiguous = False
+        for group in sample['groups']:
+            for pathogen in group['pathogens']:
+                if pathogen['final_call'] == 'Ambiguous':
+                    has_ambiguous = True
+                    break
+            if has_ambiguous:
+                break
+        if has_ambiguous:
+            ambiguous.append(sample['name'])
+    
+    if ambiguous:
+        return ", ".join(ambiguous)
+    return "None"
+
+
+def get_contamination_note(samples: List[Dict]) -> str:
+    """Get note about potential contamination."""
+    for sample in samples:
+        for group in sample['groups']:
+            for pathogen in group['pathogens']:
+                if (pathogen.get('contamination_check') == 'Failed' and 
+                    pathogen['final_call'] != 'Likely False Positive'):
+                    return "Some detections may be affected by contamination. Review water controls."
+    
+    return "No significant contamination concerns identified."
+
+
+# Note: These helper functions have been removed as they're now handled by the LLM
+
+
+# Note: This function has been removed since LLM now generates comprehensive recommendations
+
+
+def render_markdown_template(template_content: str, data: Dict[str, Any]) -> str:
+    """
+    Render the markdown template with the processed data.
+    
+    Args:
+        template_content: Markdown template content
+        data: Processed data dictionary
+        
+    Returns:
+        Rendered markdown content
+    """
+    # Create Jinja2 environment
+    env = jinja2.Environment(
+        loader=jinja2.BaseLoader(),
+        autoescape=False  # No HTML escaping for markdown
+    )
+    
+    # Create template
+    template = env.from_string(template_content)
+    
+    # Render template with data
+    return template.render(**data)
+
+
+def get_output_directory(context: AssetExecutionContext) -> Tuple[str, str]:
+    """
+    Get the output directory from environment variables with proper fallbacks.
+    
+    Args:
+        context: Dagster execution context for logging
+        
+    Returns:
+        A tuple of (output_dir, reports_dir) paths
+    """
+    # Get output directory from environment variable with fallback
+    output_dir = os.environ.get("SAMPLING_OUTPUT_DIR")
+    if not output_dir:
+        context.log.warning("SAMPLING_OUTPUT_DIR environment variable not set. Using default './processed_samples' directory.")
+        output_dir = "./processed_samples"
+    
+    # Log the output directory being used
+    context.log.info(f"Using output directory from SAMPLING_OUTPUT_DIR: {output_dir}")
+    
+    # For reports, use a specific 'reports' subdirectory in the output directory
+    reports_dir = os.path.join(output_dir, "reports")
+    os.makedirs(reports_dir, exist_ok=True)
+    
+    return output_dir, reports_dir
+
+
+def load_prompt_from_file(context: AssetExecutionContext, prompt_name: str) -> str:
+    """
+    Load a prompt from a file in the prompts directory.
+    
+    Args:
+        context: Dagster execution context for logging
+        prompt_name: Name of the prompt file without extension
+        
+    Returns:
+        The prompt content as a string
+    """
+    prompt_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "prompts", 
+        f"{prompt_name}.txt"
+    )
+    
+    context.log.info(f"Loading prompt from {prompt_path}")
+    
+    if not os.path.exists(prompt_path):
+        context.log.error(f"Could not find prompt at {prompt_path}")
+        raise FileNotFoundError(f"Prompt not found: {prompt_path}")
+    
+    with open(prompt_path, 'r') as f:
+        return f.read()
+
+
+def format_data_for_llm(data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Format the processed data for the LLM, simplifying complex structures
+    and ensuring it's suitable for JSON serialization.
+    
+    Args:
+        data: The processed data dictionary
+        
+    Returns:
+        A simplified dictionary suitable for LLM input
+    """
+    # Create a simplified data structure for the LLM
+    # We need to convert complex objects to simple types for JSON serialization
+    result = {
+        # Basic batch information
+        "batch_id": data["batch_id"],
+        "analysis_date": data["analysis_date"],
+        "total_samples": data["total_samples"],
+        
+        # Detection statistics
+        "positive_detections": data["positive_detections"],
+        "samples_with_detections": data["samples_with_detections"],
+        "pathogen_categories": data["pathogen_categories"],
+        "high_confidence": data["high_confidence"],
+        "moderate_confidence": data["moderate_confidence"],
+        "ambiguous_detections": data["ambiguous_detections"],
+        "top_pathogen": data["top_pathogen"],
+        "top_pathogen_count": data["top_pathogen_count"],
+        "multi_pathogen_samples": data["multi_pathogen_samples"],
+        "no_detection_samples": data["no_detection_samples"],
+        "avg_alignment_quality": data["avg_alignment_quality"],
+        
+        # Confidence metrics
+        "high_pct": data["high_pct"],
+        "moderate_pct": data["moderate_pct"],
+        "ambiguous_pct": data["ambiguous_pct"],
+        
+        # Metadata
+        "report_datetime": data["report_datetime"],
+        "analysis_id": data["analysis_id"],
+        "platform": data["platform"],
+        "classifier_model": data["classifier_model"],
+        "databases": data["databases"],
+        "pipeline_description": data["pipeline_description"],
+        
+        # Basic findings
+        "high_risk_samples": data["high_risk_samples"],
+        "high_risk_reason": data["high_risk_reason"],
+        "high_risk_action": data["high_risk_action"],
+        "confirmatory_targets": data["confirmatory_targets"],
+        "confirmatory_method": data["confirmatory_method"],
+        "ambiguous_sample_list": data["ambiguous_sample_list"],
+        "ambiguous_suggestions": data["ambiguous_suggestions"],
+        "contamination_note": data["contamination_note"],
+    }
+    
+    # Process samples data, which is more complex
+    sample_data = []
+    for sample in data["samples"]:
+        sample_entry = {
+            "name": sample["name"],
+            "total_detections": sample["total_detections"],
+            "top_pathogen": sample["top_pathogen"],
+            "top_confidence": sample["top_confidence"],
+            "clinical_relevance": sample["clinical_relevance"],
+            "genus_groups": []
+        }
+        
+        # Process each genus group
+        for group in sample["groups"]:
+            group_entry = {
+                "name": group["name"],
+                "pathogens": []
+            }
+            
+            # Process pathogens in this genus
+            for pathogen in group["pathogens"]:
+                # Convert pathogen data to string values for compatibility
+                pathogen_entry = {
+                    "taxon": pathogen.get("taxon", ""),
+                    "tax_id": str(pathogen.get("tax_id", "")),
+                    "final_call": pathogen.get("final_call", ""),
+                    "alignment_quality": str(pathogen.get("alignment_quality", "")),
+                    "rationale": pathogen.get("rationale", ""),
+                    "priority_pathogen": pathogen.get("priority_pathogen", "No"),
+                }
+                group_entry["pathogens"].append(pathogen_entry)
+            
+            sample_entry["genus_groups"].append(group_entry)
+        
+        sample_data.append(sample_entry)
+    
+    result["detailed_samples"] = sample_data
+    
+    return result
+
+
+def generate_report_with_llm(
+    openai_client: OpenAIResource,
+    system_prompt: str,
+    report_data: Dict[str, Any],
+    context: AssetExecutionContext
+) -> str:
+    """
+    Generate a report using the OpenAI API.
+    
+    Args:
+        openai_client: The OpenAI resource to use
+        system_prompt: The system prompt to use
+        report_data: Data to send to the LLM
+        context: Dagster execution context for logging
+        
+    Returns:
+        The generated report content as a string
+    """
+    # Read the template file
+    template_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
+        "templates", 
+        "ghost_report_template.md"
+    )
+    
+    with open(template_path, 'r') as f:
+        template_content = f.read()
+    
+    # Convert the data dictionary to a JSON string for the LLM
+    data_json = json.dumps(report_data, indent=2)
+    
+    # Create the user message that includes both the data and instructions
+    user_message = f"""
+Here is the data for the pathogen detection report:
+```json
+{data_json}
+```
+
+You are to analyze this data and provide expert content for specific sections of our report template.
+The template structure will be preserved, but you will generate insightful content for the designated sections.
+
+The template uses Jinja2 syntax with variables like {{{{ variable_name }}}}. This is a Markdown document that will be 
+converted to PDF. Your job is to provide analysis and insights that enhance the raw data.
+
+For the following specialized sections, provide detailed content:
+
+1. `executive_summary`: A concise overview of the key findings (2-3 paragraphs), highlighting any critical results
+   that need immediate attention. This appears at the top of the report.
+
+2. `findings_insights`: Analysis of the detected pathogens and their significance. Explain patterns, notable detections,
+   and what the confidence levels indicate about the reliability of the results.
+
+3. `clinical_recommendations`: Specific clinical guidance based on the findings, including recommended follow-up actions,
+   testing protocols, or precautionary measures. Focus on actionable advice.
+
+4. `technical_assessment`: Expert assessment of the quality of the data and analysis, including any technical limitations
+   or factors affecting interpretation.
+
+5. `additional_insights`: Any other relevant observations or analysis not covered elsewhere that would be valuable
+   to the report reader.
+
+Your response should be a JSON object where:
+- Each key is one of the section names above
+- Each value is well-formatted Markdown content for that section
+- Content should be detailed but concise (1-3 paragraphs per section)
+- Include appropriate formatting like lists, bold text, etc. where helpful
+
+Remember that the template already displays the raw data - your role is to provide expert interpretation and insights
+that go beyond the numbers.
+
+Your output must be valid JSON that can be parsed to populate the template.
+"""
+
+    context.log.info("Sending request to OpenAI to generate report content")
+    
+    try:
+        # Create client from resource if needed
+        client = openai_client.create_client()
+        
+        # Call the OpenAI API
+        completion_params = {
+            "model": openai_client.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_message}
+            ],
+        }
+        
+        # All current OpenAI models use max_tokens
+        completion_params["max_completion_tokens"] = 4000  # Token limit parameter
+        
+        response = client.chat.completions.create(**completion_params)
+        
+        # Extract the content from the response
+        llm_content = response.choices[0].message.content
+        
+        # Try to parse the JSON response
+        try:
+            content_data = json.loads(llm_content)
+            context.log.info("Successfully parsed LLM response as JSON")
+            
+            # Create Jinja2 environment
+            env = jinja2.Environment(
+                loader=jinja2.BaseLoader(),
+                autoescape=False  # No HTML escaping for markdown
+            )
+            
+            # Create template
+            template = env.from_string(template_content)
+            
+            # Combine the LLM-generated content with our raw data for completeness
+            # This ensures any template variables not addressed by the LLM still have values
+            combined_data = {**report_data, **content_data}
+            
+            # Render template with combined data
+            return template.render(**combined_data)
+            
+        except json.JSONDecodeError:
+            context.log.error("Failed to parse LLM response as JSON")
+            context.log.info("Falling back to direct template rendering")
+            
+            # Fall back to direct template rendering with our data
+            env = jinja2.Environment(
+                loader=jinja2.BaseLoader(),
+                autoescape=False
+            )
+            template = env.from_string(template_content)
+            return template.render(**report_data)
+            
+    except Exception as e:
+        context.log.error(f"Error calling OpenAI API: {str(e)}")
+        raise
