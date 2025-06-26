@@ -1,7 +1,6 @@
 import os
 import pandas as pd
 import jinja2
-from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 from collections import defaultdict
 from datetime import datetime
@@ -9,7 +8,7 @@ import uuid
 import subprocess
 import json
 from dotenv import load_dotenv
-from dagster import AssetExecutionContext, asset, Output, MetadataValue, Field
+from dagster import AssetExecutionContext, asset, Output, MetadataValue
 
 from ..partitions import batch_partitions
 from ..resources.openai_resource import OpenAIResource
@@ -49,7 +48,6 @@ def report_generator(
     # Handle empty input
     if ai_decision is None or ai_decision.empty:
         context.log.warning("No AI decision data available. Generating empty report.")
-        return generate_empty_report(context)
 
     batch_id = context.partition_key
     
@@ -218,90 +216,6 @@ def report_generator(
         "positive_detections": MetadataValue.int(processed_data["positive_detections"]),
         "markdown_preview": MetadataValue.md(f"[View Markdown Report]({md_output_file})"),
         "pdf_preview": MetadataValue.md(f"[View PDF Report]({pdf_output_file})") if pdf_generated else MetadataValue.md("PDF generation failed")
-    })
-    
-    return result_df
-
-
-def generate_empty_report(context: AssetExecutionContext) -> pd.DataFrame:
-    """Generate an empty report when no data is available."""
-    batch_id = context.partition_key
-    
-    output_dir, reports_dir = get_output_directory(context)
-    
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    md_output_file = os.path.join(reports_dir, f"batch_{batch_id}_empty_report_{timestamp}.md")
-    
-    analysis_id = str(uuid.uuid4())
-    
-    empty_markdown = """
-# 🧬 Ghost MGS Pipeline Report
-
-## 🧾 Batch Overview
-- **Batch ID:** {batch_id}
-- **Analysis Date:** {date}
-- **Samples Analyzed:** 0
-
----
-
-## 📊 Summary of Findings
-
-No pathogen detections were found in this batch.
-
----
-
-## 📈 Confidence & Quality
-
-No data available.
-
----
-
-## 🔧 Recommendations
-
-No specific recommendations are available for this batch.
-
----
-
-## 📚 Technical Notes
-
-- Platform: Ghost MGS Pipeline
-- Pipeline: GHOST MGS Pipeline v1.0
-
----
-
-## 📞 Contact
-
-- Support: support@ghostbio.tech
-
-*Generated: {datetime}*  
-*Analysis ID: {analysis_id}*
-    """.format(
-        batch_id=batch_id,
-        date=datetime.now().strftime("%Y-%m-%d"),
-        datetime=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        analysis_id=analysis_id
-    )
-    
-    with open(md_output_file, 'w') as f:
-        f.write(empty_markdown)
-    
-    # Create output DataFrame for batch_csv_io_manager compatibility
-    result_df = pd.DataFrame([{
-        "report_batch_id": batch_id,
-        "markdown_path": md_output_file,
-        "pdf_path": "No PDF generated - empty report",
-        "sample_count": 0,
-        "positive_detections": 0,
-        "generation_timestamp": datetime.now().isoformat(),
-        "analysis_id": analysis_id
-    }])
-    
-    # Add metadata to asset
-    context.add_output_metadata({
-        "markdown_path": MetadataValue.path(md_output_file),
-        "sample_count": MetadataValue.int(0),
-        "positive_detections": MetadataValue.int(0),
-        "markdown_preview": MetadataValue.md(f"[View Empty Report]({md_output_file})"),
     })
     
     return result_df
