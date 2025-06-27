@@ -6,6 +6,7 @@ from poops_middleware.assets.pathogen_classification import pathogen_classificat
 from poops_middleware.assets.positive_detection_asset import positive_detection_asset
 from poops_middleware.assets.filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
 from poops_middleware.assets.filtered_fasta_sequences_asset import filtered_fasta_sequences_asset
+from poops_middleware.assets.report_generator import report_generator
 from poops_middleware.assets.virus_host_database import (
     virus_host_filtered_data,
     virus_host_lookup,
@@ -35,6 +36,7 @@ pathogen_assets = [
     ai_decision,
     filtered_unknown_pathogen_asset,
     filtered_fasta_sequences_asset,
+    report_generator,
 ]
 
 defs = Definitions(
