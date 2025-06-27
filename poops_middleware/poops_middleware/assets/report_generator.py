@@ -249,7 +249,8 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
     
     # Track confidence levels
     high_confidence = 0
-    moderate_confidence = 0
+    moderate_confidence = 0 
+    low_confidence = 0  # For False Positive cases
     ambiguous_detections = 0
     
     # Track pathogen occurrences
@@ -278,7 +279,9 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
                 pathogen_counts[detection['taxon']] += 1
             elif detection['final_call'] == 'Ambiguous':
                 ambiguous_detections += 1
-            else:  # Likely False Positive
+            elif detection['final_call'] == 'False Positive' or detection['final_call'] == 'Likely False Positive':
+                low_confidence += 1
+            else:  # Other cases like Likely True Positive would be moderate
                 moderate_confidence += 1
         
         if sample_true_positives > 0:
@@ -332,9 +335,10 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
             pathogen_categories.add(row['category'])
     
     # Calculate percentages
-    total_confidence = high_confidence + moderate_confidence + ambiguous_detections
+    total_confidence = high_confidence + moderate_confidence + low_confidence + ambiguous_detections
     high_pct = (high_confidence / total_confidence * 100) if total_confidence > 0 else 0
     moderate_pct = (moderate_confidence / total_confidence * 100) if total_confidence > 0 else 0
+    low_pct = (low_confidence / total_confidence * 100) if total_confidence > 0 else 0
     ambiguous_pct = (ambiguous_detections / total_confidence * 100) if total_confidence > 0 else 0
     
     # Calculate average alignment quality
@@ -373,6 +377,7 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
         'pathogen_categories': pathogen_categories_text,
         'high_confidence': high_confidence,
         'moderate_confidence': moderate_confidence,
+        'low_confidence': low_confidence,
         'ambiguous_detections': ambiguous_detections,
         'top_pathogen': top_pathogen,
         'top_pathogen_count': top_pathogen_count,
@@ -381,9 +386,11 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
         'avg_alignment_quality': f"{avg_alignment_quality:.1f}",
         'high_confidence_count': high_confidence,
         'moderate_confidence_count': moderate_confidence,
+        'low_confidence_count': low_confidence,
         'ambiguous_confidence_count': ambiguous_detections,
         'high_pct': f"{high_pct:.1f}",
         'moderate_pct': f"{moderate_pct:.1f}",
+        'low_pct': f"{low_pct:.1f}",
         'ambiguous_pct': f"{ambiguous_pct:.1f}",
         'report_datetime': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         'analysis_id': analysis_id,
@@ -650,6 +657,7 @@ def format_data_for_llm(data: Dict[str, Any]) -> Dict[str, Any]:
         "pathogen_categories": data["pathogen_categories"],
         "high_confidence": data["high_confidence"],
         "moderate_confidence": data["moderate_confidence"],
+        "low_confidence": data["low_confidence"],
         "ambiguous_detections": data["ambiguous_detections"],
         "top_pathogen": data["top_pathogen"],
         "top_pathogen_count": data["top_pathogen_count"],
@@ -660,6 +668,7 @@ def format_data_for_llm(data: Dict[str, Any]) -> Dict[str, Any]:
         # Confidence metrics
         "high_pct": data["high_pct"],
         "moderate_pct": data["moderate_pct"],
+        "low_pct": data["low_pct"],
         "ambiguous_pct": data["ambiguous_pct"],
         
         # Metadata

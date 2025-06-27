@@ -21,6 +21,7 @@
 - **Confidence Breakdown:**  
   - High: {{high_confidence}}  
   - Moderate: {{moderate_confidence}}  
+  - Low (False Positive): {{low_confidence}}
   - Ambiguous: {{ambiguous_detections}}  
 - **Most Common Pathogen:** {{top_pathogen}} (found in {{top_pathogen_count}} samples)  
 - **Samples with Multiple Hits:** {{multi_pathogen_samples}}  
@@ -56,6 +57,7 @@
 **Confidence Profiles:**  
 - High: {{high_confidence_count}} ({{high_pct}}%)  
 - Moderate: {{moderate_confidence_count}} ({{moderate_pct}}%)  
+- Low (False Positive): {{low_confidence_count}} ({{low_pct}}%)  
 - Ambiguous: {{ambiguous_confidence_count}} ({{ambiguous_pct}}%)
 
 {% if technical_assessment %}
@@ -89,13 +91,8 @@
 
 - Sequencing Platform: {{platform}}
 - Pipeline: {{pipeline_description}} GHOST MGS Pipeline v1.0
-- Classifier: {{classifier_model}}
+- Classifier: {{classifier_model}} CZID Illumina mNGS Pipeline v8.3
 - Reference DBs: {{databases}} NCBI NT/NR, VirusHost DB
-
-**Controls Used:**  
-- Contamination: {{contamination_controls}}  
-- Positive: {{positive_controls}}  
-- Negative: {{negative_controls}}
 
 ---
 
