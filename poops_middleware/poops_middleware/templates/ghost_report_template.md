@@ -1,20 +1,20 @@
-# 🧬 Ghost MGS Pipeline Report
+# Ghost Metagenomic Pipeline Report
 
 {% if executive_summary %}
-## 📋 Executive Summary
+## Executive Summary
 {{ executive_summary }}
 
 ---
 {% endif %}
 
-## 🧾 Batch Overview
+## Batch Overview
 - **Batch ID:** {{batch_id}}
 - **Analysis Date:** {{analysis_date}}
 - **Samples Analyzed:** {{total_samples}}
 
 ---
 
-## 📊 Summary of Findings
+## Summary of Findings
 
 - **Positive Detections:** {{positive_detections}} across {{samples_with_detections}} samples
 - **Pathogen Categories:** {{pathogen_categories}}  
@@ -27,43 +27,31 @@
 - **Samples with No Hits:** {{no_detection_samples}}
 
 {% if findings_insights %}
-### 🔍 Findings Analysis
+### Findings Analysis
 {{ findings_insights }}
 {% endif %}
 
 ---
 
-## 🧪 Per-Sample Pathogen Detection
+## Top Pathogen Detections
 
-{% for sample in samples %}
-### 🔬 Sample: {{sample.name}}
+### Top 5 Pathogens Detected
 
-#### Detected Organisms
+{% for pathogen in top_pathogens %}
+#### {{loop.index}}. **{{pathogen.taxon}}**
+- **Found in:** {{pathogen.sample_count}} samples
+- **Confidence:** {{pathogen.confidence}}
+- **Average Alignment Quality:** {{pathogen.avg_alignment_quality}}
+- **Sample(s):** {{pathogen.sample_list}}
+{% if pathogen.priority_pathogen == 'Yes' %}
+- **PRIORITY PATHOGEN**
+{% endif %}
 
-{% for group in sample.groups %}
-**{{ group.name }}**  
-{% for pathogen in group.pathogens %}
-- **{{pathogen.taxon}}** (Tax ID: {{pathogen.tax_id}})
-  - Confidence: {{pathogen.final_call}}
-  - Alignment Quality: {{pathogen.alignment_quality}}
-  - Rationale: {{pathogen.rationale}}
-  {% if pathogen.priority_pathogen == 'Yes' %}
-  - **PRIORITY PATHOGEN**: {{pathogen.priority_pathogen_rationale}}
-  {% endif %}
-{% endfor %}
-{% endfor %}
-
-**Summary:**  
-- Detections: {{sample.total_detections}}  
-- Most Confident Hit: {{sample.top_pathogen}} ({{sample.top_confidence}})  
-- Clinical Relevance: {{sample.clinical_relevance}}
-
----
 {% endfor %}
 
 ---
 
-## 📈 Confidence & Quality
+## Confidence & Quality
 
 **Confidence Profiles:**  
 - High: {{high_confidence_count}} ({{high_pct}}%)  
@@ -71,15 +59,15 @@
 - Ambiguous: {{ambiguous_confidence_count}} ({{ambiguous_pct}}%)
 
 {% if technical_assessment %}
-### 🧪 Quality Assessment
+### Quality Assessment
 {{ technical_assessment }}
 {% endif %}
 
 ---
 
-## 🔧 Recommendations
+## Recommendations
 
-### 🚨 Immediate Actions
+### Immediate Actions
 1. **High-Risk Samples:** {{high_risk_samples}}  
    _Reason:_ {{high_risk_reason}}  
    _Recommended Action:_ {{high_risk_action}}
@@ -89,25 +77,21 @@
    - Method: {{confirmatory_method}}  
    - Urgency: {{confirmatory_priority}}
 
-### 🔍 Further Investigations
+### Further Investigations
 - **Ambiguous Cases:** {{ambiguous_sample_list}}  
   - Suggested Workflows: {{ambiguous_suggestions}}
 
 - **Contamination Review:** {{contamination_note}}
 
-### 🩺 Clinical/Research/Outbreak Outlook
-- **Outbreak Potential:** {{outbreak_potential}}
-- **Clinical Impact:** {{clinical_summary}}  
-- **Research Potential:** {{research_opportunities}}
-
 ---
 
-## 📚 Technical Notes
+## Technical Notes
 
-- Platform: {{platform}} sequencer
+- Sequencing Platform: {{platform}}
 - Pipeline: {{pipeline_description}} GHOST MGS Pipeline v1.0
 - Classifier: {{classifier_model}}
-- Reference DBs: {{databases}}
+- Reference DBs: {{databases}} NCBI NT/NR, VirusHost DB
+
 **Controls Used:**  
 - Contamination: {{contamination_controls}}  
 - Positive: {{positive_controls}}  
@@ -115,11 +99,10 @@
 
 ---
 
-## 📞 Contact
+## Contact
 
-- Analyst: {{analyst_name}}
-- Admin: {{admin_name}} ({{admin_contact}})
-- Support: {{support_contact}}
+- Analyst: {{analyst_name}} Krasue LLM
+- Support: {{support_contact}} info@opendream.co.th
 
 *Generated: {{report_datetime}}*  
 *Analysis ID: {{analysis_id}}*

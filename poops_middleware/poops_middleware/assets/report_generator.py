@@ -271,7 +271,7 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
             genus_groups[genus].append(detection)
             
             # Count true positives and confidence levels
-            if detection['final_call'] == 'True Positive':
+            if detection['final_call'] == 'True Positive':  # Only count True Positive
                 sample_true_positives += 1
                 high_confidence += 1
                 positive_detections += 1
@@ -351,6 +351,17 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
     # Generate unique analysis ID
     analysis_id = str(uuid.uuid4())
     
+    # Calculate the top 5 pathogens across all samples
+    try:
+        top_pathogens = calculate_top_pathogens(processed_samples, df_dict)
+        print(f"Successfully calculated {len(top_pathogens)} top pathogens")
+    except Exception as e:
+        print(f"Error calculating top pathogens: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        # Provide a default empty list if calculation fails
+        top_pathogens = []
+    
     # Create basic findings for use in both LLM and template approaches
     return {
         'batch_id': batch_id,
@@ -384,6 +395,9 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
         'pipeline_description': "Next-generation metagenomic sequencing pipeline",
         'analyst_name': "Ghost LLM", 
         'support_contact': "support@ghostbio.tech",
+        'contamination_controls': "Standard water controls",
+        'positive_controls': "Reference strains",
+        'negative_controls': "No-template controls",
         
         # These fields will be enhanced/replaced by LLM content
         'high_risk_samples': get_high_risk_samples(processed_samples),
@@ -395,6 +409,9 @@ def process_decision_data(df: pd.DataFrame, batch_id: str) -> Dict[str, Any]:
         'ambiguous_sample_list': get_ambiguous_samples(processed_samples),
         'ambiguous_suggestions': "Additional sequencing with higher depth",
         'contamination_note': get_contamination_note(processed_samples),
+        
+        # Top pathogens for simplified reporting
+        'top_pathogens': top_pathogens,
     }
 
 
@@ -402,8 +419,10 @@ def confidence_score(confidence_level: str) -> int:
     """Map confidence level to numeric score for sorting."""
     mapping = {
         'Likely True Positive': 3,
+        'True Positive': 3,  # Added for compatibility
         'Ambiguous': 2,
         'Likely False Positive': 1,
+        'False Positive': 1,  # Added for compatibility
         'Error': 0
     }
     return mapping.get(confidence_level, 0)
@@ -415,7 +434,7 @@ def get_clinical_relevance(genus_groups: List[Dict]) -> str:
     
     for genus in genus_groups:
         for pathogen in genus['pathogens']:
-            if pathogen['final_call'] == 'Likely True Positive':
+            if pathogen['final_call'] == 'True Positive':
                 if pathogen.get('priority_pathogen') == 'Yes':
                     return "High"
                 has_true_positive = True
@@ -430,7 +449,7 @@ def get_high_risk_samples(samples: List[Dict]) -> str:
     for sample in samples:
         for group in sample['groups']:
             for pathogen in group['pathogens']:
-                if (pathogen['final_call'] == 'Likely True Positive' and 
+                if (pathogen['final_call'] == 'True Positive' and 
                     pathogen.get('priority_pathogen') == 'Yes'):
                     high_risk.append(sample['name'])
                     break
@@ -447,7 +466,7 @@ def get_high_risk_reason(samples: List[Dict]) -> str:
     for sample in samples:
         for group in sample['groups']:
             for pathogen in group['pathogens']:
-                if (pathogen['final_call'] == 'Likely True Positive' and 
+                if (pathogen['final_call'] == 'True Positive' and 
                     pathogen.get('priority_pathogen') == 'Yes'):
                     return f"Detection of {pathogen['taxon']} with high confidence"
     
@@ -461,7 +480,7 @@ def get_high_risk_action(samples: List[Dict]) -> str:
     for sample in samples:
         for group in sample['groups']:
             for pathogen in group['pathogens']:
-                if (pathogen['final_call'] == 'Likely True Positive' and 
+                if (pathogen['final_call'] == 'True Positive' and 
                     pathogen.get('priority_pathogen') == 'Yes'):
                     has_high_risk = True
                     break
@@ -482,7 +501,7 @@ def get_confirmatory_targets(samples: List[Dict]) -> str:
     for sample in samples:
         for group in sample['groups']:
             for pathogen in group['pathogens']:
-                if pathogen['final_call'] == 'Likely True Positive':
+                if pathogen['final_call'] == 'True Positive':
                     targets.add(pathogen['taxon'])
     
     if targets:
@@ -517,7 +536,7 @@ def get_contamination_note(samples: List[Dict]) -> str:
         for group in sample['groups']:
             for pathogen in group['pathogens']:
                 if (pathogen.get('contamination_check') == 'Failed' and 
-                    pathogen['final_call'] != 'Likely False Positive'):
+                    pathogen['final_call'] != 'False Positive'):
                     return "Some detections may be affected by contamination. Review water controls."
     
     return "No significant contamination concerns identified."
@@ -651,6 +670,9 @@ def format_data_for_llm(data: Dict[str, Any]) -> Dict[str, Any]:
         "databases": data["databases"],
         "pipeline_description": data["pipeline_description"],
         
+        # Top pathogens data
+        "top_pathogens": data["top_pathogens"],
+        
         # Basic findings
         "high_risk_samples": data["high_risk_samples"],
         "high_risk_reason": data["high_risk_reason"],
@@ -700,6 +722,9 @@ def format_data_for_llm(data: Dict[str, Any]) -> Dict[str, Any]:
     
     result["detailed_samples"] = sample_data
     
+    # Also include the original samples data for template compatibility
+    result["samples"] = data["samples"]
+    
     return result
 
 
@@ -746,6 +771,10 @@ The template structure will be preserved, but you will generate insightful conte
 
 The template uses Jinja2 syntax with variables like {{{{ variable_name }}}}. This is a Markdown document that will be 
 converted to PDF. Your job is to provide analysis and insights that enhance the raw data.
+
+Note that the report now shows only the top 5 pathogens detected across ALL samples, ranked by prevalence (number of samples they appear in).
+This is NOT showing the top pathogens for each sample, but rather the most common pathogens found across the entire batch.
+Please focus your analysis on these top pathogens, their prevalence across multiple samples, and their overall significance.
 
 For the following specialized sections, provide detailed content:
 
@@ -817,6 +846,11 @@ Your output must be valid JSON that can be parsed to populate the template.
             # This ensures any template variables not addressed by the LLM still have values
             combined_data = {**report_data, **content_data}
             
+            # Make sure samples data is available for the template
+            # This is critical for the Per-Sample Pathogen Detection section
+            if 'detailed_samples' in report_data and 'samples' not in combined_data:
+                combined_data['samples'] = report_data['samples']
+            
             # Render template with combined data
             return template.render(**combined_data)
             
@@ -835,3 +869,77 @@ Your output must be valid JSON that can be parsed to populate the template.
     except Exception as e:
         context.log.error(f"Error calling OpenAI API: {str(e)}")
         raise
+
+
+def calculate_top_pathogens(samples: List[Dict], df_dict: List[Dict], max_pathogens: int = 5) -> List[Dict]:
+    """
+    Calculate the top pathogens across all samples, based on occurrence and confidence.
+    
+    Args:
+        samples: List of processed sample dictionaries
+        df_dict: Original data dictionary from DataFrame
+        max_pathogens: Maximum number of pathogens to return (default: 5)
+        
+    Returns:
+        List of top pathogen dictionaries with occurrence and sample info
+    """
+    # Track all pathogens across samples
+    pathogen_data = defaultdict(lambda: {
+        'taxon': '',
+        'samples': set(),
+        'confidence_scores': [],
+        'alignment_qualities': [],
+        'priority': False
+    })
+    
+    # Collect data for each pathogen across all samples
+    for sample in samples:
+        sample_name = sample['name']
+        for group in sample['groups']:
+            for pathogen in group['pathogens']:
+                # Only include True Positive entries
+                if pathogen['final_call'] == 'True Positive':
+                    taxon = pathogen['taxon']
+                    pathogen_data[taxon]['taxon'] = taxon
+                    pathogen_data[taxon]['samples'].add(sample_name)
+                    pathogen_data[taxon]['confidence_scores'].append(3)  # 3 for True Positive
+                    
+                    # Extract alignment quality as float
+                    try:
+                        quality = float(pathogen.get('alignment_quality', '0').replace('%', ''))
+                    except (ValueError, TypeError):
+                        quality = 0
+                    pathogen_data[taxon]['alignment_qualities'].append(quality)
+                    
+                    # Check if it's a priority pathogen
+                    if pathogen.get('priority_pathogen') == 'Yes':
+                        pathogen_data[taxon]['priority'] = True
+    
+    # Convert to list and calculate averages
+    result = []
+    for taxon, data in pathogen_data.items():
+        if not data['samples']:
+            continue
+            
+        # Calculate average alignment quality
+        avg_quality = sum(data['alignment_qualities']) / len(data['alignment_qualities']) if data['alignment_qualities'] else 0
+        
+        result.append({
+            'taxon': data['taxon'],
+            'sample_count': len(data['samples']),
+            'sample_list': ', '.join(sorted(data['samples'])),
+            'confidence': 'True Positive',
+            'avg_alignment_quality': f"{avg_quality:.1f}%",
+            'priority_pathogen': 'Yes' if data['priority'] else 'No'
+        })
+    
+    # Sort by number of samples (desc), then by priority (desc)
+    result.sort(key=lambda x: (x['sample_count'], 1 if x['priority_pathogen'] == 'Yes' else 0), reverse=True)
+    
+    # Print debugging info
+    print(f"Found {len(result)} unique pathogens across all samples")
+    for i, p in enumerate(result[:max_pathogens]):
+        print(f"Top {i+1}: {p['taxon']} in {p['sample_count']} samples")
+    
+    # Return top N pathogens
+    return result[:max_pathogens]
