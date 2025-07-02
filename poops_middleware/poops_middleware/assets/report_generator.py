@@ -140,8 +140,9 @@ def report_generator(
             report_config = context.resources.report_config
             main_font = report_config.main_font
             mono_font = report_config.mono_font
+            font_size = report_config.font_size
             
-            context.log.info(f"Using fonts - Main: {main_font}, Mono: {mono_font}")
+            context.log.info(f"Using fonts - Main: {main_font}, Mono: {mono_font}, Size: {font_size}pt")
             
             process = subprocess.run([
                 "pandoc", 
@@ -150,7 +151,8 @@ def report_generator(
                 "--pdf-engine=xelatex", 
                 "-V", "geometry:margin=1in",
                 "-V", f"mainfont:{main_font}",
-                "-V", f"monofont:{mono_font}"
+                "-V", f"monofont:{mono_font}",
+                "-V", f"fontsize:{font_size}pt"
             ], capture_output=True, text=True, check=False)
             
             if process.returncode == 0:
