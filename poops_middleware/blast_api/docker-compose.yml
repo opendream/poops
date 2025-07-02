@@ -2,15 +2,15 @@ services:
   blast-api:
     build: .
     ports:
-      - "3300:3300"
+      - "${BLAST_API_HOST_PORT:-3300}:${BLAST_API_CONTAINER_PORT:-3300}"
     environment:
-      - PORT=3300
-      - BLAST_DB_PATH=/blast_db
+      - PORT=${BLAST_API_CONTAINER_PORT:-3300}
+      - BLAST_DB_PATH=${BLAST_DB_CONTAINER_PATH:-/blast_db}
     volumes:
-      - ../storage/blastdb:/blast_db:ro
-    restart: unless-stopped
+      - ${BLAST_DB_HOST_PATH:-../storage/blastdb}:${BLAST_DB_CONTAINER_PATH:-/blast_db}:ro
+    restart: ${BLAST_API_RESTART_POLICY:-unless-stopped}
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:${BLAST_API_CONTAINER_PORT:-3300}/health"]
       interval: 30s
       timeout: 10s
       retries: 3

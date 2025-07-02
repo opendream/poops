@@ -106,8 +106,18 @@ curl -X POST http://localhost:3000/blast \
 
 ## Environment Variables
 
+### Application Variables
 - `PORT`: Server port (default: 3000)
 - `BLAST_DB_PATH`: Path to BLAST databases directory (used in Docker, default: none)
+
+### Docker Compose Variables
+Create a `.env` file based on `.env.sample` to customize the Docker deployment:
+
+- `BLAST_API_HOST_PORT`: Host port to expose (default: 3300)
+- `BLAST_API_CONTAINER_PORT`: Container internal port (default: 3300)
+- `BLAST_DB_HOST_PATH`: Host path to BLAST databases (default: ../storage/blastdb)
+- `BLAST_DB_CONTAINER_PATH`: Container path for BLAST databases (default: /blast_db)
+- `BLAST_API_RESTART_POLICY`: Docker restart policy (default: unless-stopped)
 
 ## Docker Deployment
 
@@ -120,7 +130,13 @@ docker run -p 3000:3000 -v /path/to/blast/databases:/blast_db blast-api
 
 ### Using Docker Compose:
 
-1. Edit `docker-compose.yml` to set the correct path to your BLAST databases
+1. Copy `.env.sample` to `.env` and configure your settings:
+
+```bash
+cp .env.sample .env
+# Edit .env to set your custom ports and paths
+```
+
 2. Run:
 
 ```bash
