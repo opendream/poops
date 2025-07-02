@@ -20,7 +20,7 @@ load_dotenv()
     partitions_def=batch_partitions,
     io_manager_key="batch_csv_io_manager",  # Using existing CSV IO manager for simplicity
     description="Generates a markdown report from AI decision results and converts to PDF",
-    required_resource_keys={"openai_client"}
+    required_resource_keys={"openai_client", "report_config"}
 )
 def report_generator(
     context: AssetExecutionContext,
@@ -136,14 +136,21 @@ def report_generator(
         last_error = None
         
         try:
+            # Get font configuration from resource
+            report_config = context.resources.report_config
+            main_font = report_config.main_font
+            mono_font = report_config.mono_font
+            
+            context.log.info(f"Using fonts - Main: {main_font}, Mono: {mono_font}")
+            
             process = subprocess.run([
                 "pandoc", 
                 md_output_file, 
                 "-o", pdf_output_file, 
                 "--pdf-engine=xelatex", 
                 "-V", "geometry:margin=1in",
-                "-V", "mainfont:Helvetica",
-                "-V", "monofont:Menlo"
+                "-V", f"mainfont:{main_font}",
+                "-V", f"monofont:{mono_font}"
             ], capture_output=True, text=True, check=False)
             
             if process.returncode == 0:

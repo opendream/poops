@@ -19,6 +19,7 @@ from poops_middleware.resources import (
     OpenAIResource,
     OutputDataLocationResource,
     TaxonomicDataLocationResource,
+    ReportConfigResource,
 )
 from poops_middleware.sensors import taxonomic_sampling_detector
 
@@ -53,5 +54,6 @@ defs = Definitions(
             output_resource={"_type": "output_data_location"}
         ),
         "openai_client": OpenAIResource.configure_at_launch(),
+        "report_config": ReportConfigResource.configure_at_launch(),
     },
 )
