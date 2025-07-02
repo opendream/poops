@@ -17,14 +17,14 @@
 ## Summary of Findings
 
 - **Positive Detections:** {{positive_detections}} across {{samples_with_detections}} samples
-- **Pathogen Categories:** {{pathogen_categories}}  
-- **Confidence Breakdown:**  
-  - High: {{high_confidence}}  
-  - Moderate: {{moderate_confidence}}  
+- **Pathogen Categories:** {{pathogen_categories}}
+- **Confidence Breakdown:**
+  - High: {{high_confidence}}
+  - Moderate: {{moderate_confidence}}
   - Low (False Positive): {{low_confidence}}
-  - Ambiguous: {{ambiguous_detections}}  
-- **Most Common Pathogen:** {{top_pathogen}} (found in {{top_pathogen_count}} samples)  
-- **Samples with Multiple Hits:** {{multi_pathogen_samples}}  
+  - Ambiguous: {{ambiguous_detections}}
+- **Most Common Pathogen:** {{top_pathogen}} (found in {{top_pathogen_count}} samples)
+- **Samples with Multiple Hits:** {{multi_pathogen_samples}}
 - **Samples with No Hits:** {{no_detection_samples}}
 
 {% if findings_insights %}
@@ -54,10 +54,10 @@
 
 ## Confidence & Quality
 
-**Confidence Profiles:**  
-- High: {{high_confidence_count}} ({{high_pct}}%)  
-- Moderate: {{moderate_confidence_count}} ({{moderate_pct}}%)  
-- Low (False Positive): {{low_confidence_count}} ({{low_pct}}%)  
+**Confidence Profiles:**
+- High: {{high_confidence_count}} ({{high_pct}}%)
+- Moderate: {{moderate_confidence_count}} ({{moderate_pct}}%)
+- Low (False Positive): {{low_confidence_count}} ({{low_pct}}%)
 - Ambiguous: {{ambiguous_confidence_count}} ({{ambiguous_pct}}%)
 
 {% if technical_assessment %}
@@ -70,17 +70,17 @@
 ## Recommendations
 
 ### Immediate Actions
-1. **High-Risk Samples:** {{high_risk_samples}}  
-   _Reason:_ {{high_risk_reason}}  
+1. **High-Risk Samples:** {{high_risk_samples}}
+   _Reason:_ {{high_risk_reason}}
    _Recommended Action:_ {{high_risk_action}}
 
-2. **Confirmatory Testing:**  
-   - Targets: {{confirmatory_targets}}  
-   - Method: {{confirmatory_method}}  
+2. **Confirmatory Testing:**
+   - Targets: {{confirmatory_targets}}
+   - Method: {{confirmatory_method}}
    - Urgency: {{confirmatory_priority}}
 
 ### Further Investigations
-- **Ambiguous Cases:** {{ambiguous_sample_list}}  
+- **Ambiguous Cases:** {{ambiguous_sample_list}}
   - Suggested Workflows: {{ambiguous_suggestions}}
 
 - **Contamination Review:** {{contamination_note}}
@@ -101,5 +101,5 @@
 - Analyst: {{analyst_name}} Krasue LLM
 - Support: {{support_contact}} info@opendream.co.th
 
-*Generated: {{report_datetime}}*  
+*Generated: {{report_datetime}}*
 *Analysis ID: {{analysis_id}}*
