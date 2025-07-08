@@ -1,8 +1,8 @@
-# POOPS: Pathogen Outbreak Observation Processing System
+# POOPS: Pathogen Omics Outbreak Prevention System
 
 ## Overview
 
-POOPS (Pathogen Outbreak Observation Processing System) is a next-generation metagenomic sequencing pipeline designed to detect, classify, and report on pathogens in environmental and clinical samples. This system uses a combination of bioinformatics tools, machine learning algorithms, and large language models (LLMs) to provide comprehensive pathogen detection and analysis reports.
+POOPS (Pathogen Omics Outbreak Prevention System) is a next-generation metagenomic sequencing pipeline designed to detect, classify, and report on pathogens in environmental and clinical samples. This system uses a combination of bioinformatics tools, machine learning algorithms, and large language models (LLMs) to provide comprehensive pathogen detection and analysis reports.
 
 The pipeline processes raw metagenomic data, identifies potential pathogens, validates their presence through robust confidence scoring, and generates detailed reports with insights and recommendations for further action.
 
