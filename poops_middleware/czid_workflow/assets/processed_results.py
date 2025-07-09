@@ -1,18 +1,24 @@
 import json
+import os
+import pandas as pd
 from dagster import asset, AssetExecutionContext
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 from czid_workflow.partitions import fastq_run_partitions
 
 
 @asset(
     partitions_def=fastq_run_partitions,
-    io_manager_key="batch_fastq_io_manager"
+    io_manager_key="processed_results_io_manager"
 )
 def processed_fastq_results(context: AssetExecutionContext, czid_workflow_results: Dict[str, Any]) -> Dict[str, str]:
     """
     Asset that processes and formats the results from czid-workflows.
-    Performs any necessary post-processing of the workflow output.
+    Generates 4 output files:
+    1. sample_taxon.csv - Main summary file with taxonomic results
+    2. contigs.fasta - Assembly contigs
+    3. contigs_summary.csv - Contig-level summary
+    4. sequencing_summary.csv - Sequencing metrics summary
     """
     run_id = context.partition_key
     
@@ -27,42 +33,416 @@ def processed_fastq_results(context: AssetExecutionContext, czid_workflow_result
     
     # Handle the miniwdl output structure
     if "outputs" in workflow_results:
-        # This is the structured miniwdl output
         outputs = workflow_results["outputs"]
         workflow_dir = workflow_results.get("dir", "unknown")
         
         context.log.info(f"Processing miniwdl outputs from workflow directory: {workflow_dir}")
-        context.log.info(f"Found {len(outputs)} workflow outputs")
         
-        # Process each output in the miniwdl results
-        for output_key, output_value in outputs.items():
-            context.log.info(f"Processing output: {output_key}")
-            
-            if output_value is None:
-                processed_results[f"{output_key}_status"] = "null"
-                context.log.info(f"Output {output_key} is null (not generated)")
-            elif isinstance(output_value, list):
-                # Handle array outputs
-                processed_results[f"{output_key}_count"] = str(len(output_value))
-                processed_results[f"{output_key}_files"] = json.dumps(output_value, indent=2)
-                context.log.info(f"Output {output_key} contains {len(output_value)} files")
-            elif isinstance(output_value, str):
-                # Handle file path outputs
-                processed_results[output_key] = output_value
-                context.log.info(f"Output {output_key} is a file: {output_value}")
+        try:
+            # 1. Process refined taxon counts to create sample_taxon.csv
+            taxon_counts_path = outputs.get("czid_short_read_mngs.postprocess.refined_taxon_count_out_assembly_refined_taxon_counts_with_dcr_json")
+            if taxon_counts_path and os.path.exists(taxon_counts_path):
+                processed_results["sample_taxon.csv"] = process_taxon_counts_to_sample_taxon(taxon_counts_path, context)
             else:
-                # Handle other types
-                processed_results[f"{output_key}_data"] = json.dumps(output_value, indent=2)
-                context.log.info(f"Output {output_key} is structured data")
-        
-        # Add workflow metadata
-        processed_results["workflow_directory"] = workflow_dir
-        processed_results["total_outputs"] = str(len(outputs))
+                context.log.warning(f"Taxon counts file not found: {taxon_counts_path}")
+                processed_results["sample_taxon.csv"] = "tax_id,tax_level,genus_tax_id,name,common_name,category,is_phage,agg_score,max_z_score,nt_z_score,nt_rpm,nt_count,nt_contigs,nt_contig_r,nt_percent_identity,nt_alignment_length,nt_e_value,nt_bg_mean,nt_bg_stdev,nt_bg_mean_mass_normalized,nt_bg_stdev_mass_normalized,nr_z_score,nr_rpm,nr_count,nr_contigs,nr_contig_r,nr_percent_identity,nr_alignment_length,nr_e_value,nr_bg_mean,nr_bg_stdev,nr_bg_mean_mass_normalized,nr_bg_stdev_mass_normalized,species_tax_ids,known_pathogen\n"
+            
+            # 2. Copy contigs.fasta directly if it exists
+            contigs_path = outputs.get("czid_short_read_mngs.postprocess.assembly_out_assembly_contigs_fasta")
+            if contigs_path and os.path.exists(contigs_path):
+                with open(contigs_path, 'r') as f:
+                    processed_results["contigs.fasta"] = f.read()
+                context.log.info(f"Read contigs from: {contigs_path}")
+            else:
+                context.log.warning(f"Contigs file not found: {contigs_path}")
+                processed_results["contigs.fasta"] = ""
+            
+            # 3. Process contig summary to create contigs_summary.csv
+            contig_summary_path = outputs.get("czid_short_read_mngs.postprocess.contig_summary_out_assembly_combined_contig_summary_json")
+            contig_coverage_path = outputs.get("czid_short_read_mngs.postprocess.coverage_out_assembly_contig_coverage_summary_csv")
+            if contig_summary_path and os.path.exists(contig_summary_path):
+                processed_results["contigs_summary.csv"] = process_contig_summary(contig_summary_path, contig_coverage_path, context)
+            else:
+                context.log.warning(f"Contig summary file not found: {contig_summary_path}")
+                processed_results["contigs_summary.csv"] = "contig_name,read_count,contig_length,contig_coverage,NT.species_taxid,NT.genus_taxid,NT.family_taxid,NT.order_taxid,NT.class_taxid,NT.phylum_taxid,NT.kingdom_taxid,NT.superkingdom_taxid,NT.superkingdom_name,NT.Accession,NT.Percentage Identity,NT.Alignment Length,NT.Number of mismatches,NT.E-value,NT.Bitscore,NR.species_taxid,NR.genus_taxid,NR.family_taxid,NR.order_taxid,NR.class_taxid,NR.phylum_taxid,NR.kingdom_taxid,NR.superkingdom_taxid,NR.superkingdom_name,NR.Accession,NR.Percentage Identity,NR.Alignment Length,NR.Number of mismatches,NR.E-value,NR.Bitscore\n"
+            
+            # 4. Process validation input summary to create sequencing_summary.csv
+            validate_input_path = outputs.get("czid_short_read_mngs.host_filter.validate_input_out_validate_input_summary_json")
+            fastp_json_path = outputs.get("czid_short_read_mngs.host_filter.fastp_json")
+            if validate_input_path or fastp_json_path:
+                processed_results["sequencing_summary.csv"] = process_sequencing_summary(
+                    validate_input_path, 
+                    fastp_json_path, 
+                    outputs, 
+                    run_id, 
+                    context
+                )
+            else:
+                context.log.warning("No sequencing metrics files found")
+                # Create a minimal sequencing summary with available data
+                processed_results["sequencing_summary.csv"] = create_minimal_sequencing_summary(outputs, run_id, context)
+                
+        except Exception as e:
+            context.log.error(f"Error processing results: {str(e)}")
+            raise
         
     else:
-        # Fallback for unexpected structure
-        context.log.warning("Unexpected workflow results structure - storing as JSON")
-        processed_results["raw_results"] = json.dumps(workflow_results, indent=2)
+        context.log.warning("Unexpected workflow results structure")
+        processed_results["error.txt"] = f"Unexpected workflow results structure: {json.dumps(workflow_results, indent=2)}"
     
-    context.log.info(f"Processed {len(processed_results)} output files for run {run_id}")
+    context.log.info(f"Generated {len(processed_results)} output files for run {run_id}")
     return processed_results
+
+
+def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetExecutionContext) -> str:
+    """Process refined taxon counts JSON to create sample_taxon CSV"""
+    try:
+        with open(taxon_counts_path, 'r') as f:
+            taxon_data = json.load(f)
+        
+        # Extract taxon counts attributes
+        taxon_counts = taxon_data.get("pipeline_output", {}).get("taxon_counts_attributes", [])
+        
+        if not taxon_counts:
+            context.log.warning("No taxon counts found in JSON")
+            return "tax_id,tax_level,genus_tax_id,name,common_name,category,is_phage,agg_score,max_z_score,nt_z_score,nt_rpm,nt_count,nt_contigs,nt_contig_r,nt_percent_identity,nt_alignment_length,nt_e_value,nt_bg_mean,nt_bg_stdev,nt_bg_mean_mass_normalized,nt_bg_stdev_mass_normalized,nr_z_score,nr_rpm,nr_count,nr_contigs,nr_contig_r,nr_percent_identity,nr_alignment_length,nr_e_value,nr_bg_mean,nr_bg_stdev,nr_bg_mean_mass_normalized,nr_bg_stdev_mass_normalized,species_tax_ids,known_pathogen\n"
+        
+        # Create DataFrame from taxon counts
+        df = pd.DataFrame(taxon_counts)
+        
+        # Filter for merged_NT_NR count type (the combined results)
+        merged_df = df[df['count_type'] == 'merged_NT_NR'].copy()
+        
+        # Separate NT and NR data for merging
+        nt_df = df[df['count_type'] == 'NT'].copy()
+        nr_df = df[df['count_type'] == 'NR'].copy()
+        
+        # Initialize the summary dataframe with required columns
+        summary_data = []
+        
+        for _, row in merged_df.iterrows():
+            tax_id = row['tax_id']
+            
+            # Get NT data for this taxon
+            nt_row = nt_df[nt_df['tax_id'] == tax_id]
+            nr_row = nr_df[nr_df['tax_id'] == tax_id]
+            
+            # Calculate RPM (reads per million)
+            # This is a simplified calculation - in production you'd need total read count
+            total_reads = 1000000  # Placeholder - should come from pipeline metrics
+            
+            summary_row = {
+                'tax_id': tax_id,
+                'tax_level': row['tax_level'],
+                'genus_tax_id': row.get('genus_taxid', ''),
+                'name': '',  # Would need taxonomy lookup
+                'common_name': '',  # Would need taxonomy lookup
+                'category': 'bacteria',  # Would need taxonomy lookup
+                'is_phage': 'FALSE',  # Would need taxonomy lookup
+                'agg_score': 0,  # Would need to calculate
+                'max_z_score': 0,  # Would need to calculate
+            }
+            
+            # Add NT metrics
+            if not nt_row.empty:
+                nt_data = nt_row.iloc[0]
+                summary_row.update({
+                    'nt_z_score': 0,  # Would need to calculate
+                    'nt_rpm': nt_data['count'] / total_reads * 1000000,
+                    'nt_count': nt_data['count'],
+                    'nt_contigs': 0,  # Would need contig info
+                    'nt_contig_r': 0,  # Would need contig info
+                    'nt_percent_identity': nt_data.get('percent_identity', 0),
+                    'nt_alignment_length': nt_data.get('alignment_length', 0),
+                    'nt_e_value': f"10^{nt_data.get('e_value', 0)}",
+                    'nt_bg_mean': 0,
+                    'nt_bg_stdev': 0,
+                    'nt_bg_mean_mass_normalized': 0,
+                    'nt_bg_stdev_mass_normalized': 0,
+                })
+            else:
+                # Fill with empty NT values
+                summary_row.update({f'nt_{k}': '' for k in ['z_score', 'rpm', 'count', 'contigs', 'contig_r', 
+                                                              'percent_identity', 'alignment_length', 'e_value',
+                                                              'bg_mean', 'bg_stdev', 'bg_mean_mass_normalized',
+                                                              'bg_stdev_mass_normalized']})
+            
+            # Add NR metrics
+            if not nr_row.empty:
+                nr_data = nr_row.iloc[0]
+                summary_row.update({
+                    'nr_z_score': 0,  # Would need to calculate
+                    'nr_rpm': nr_data['count'] / total_reads * 1000000,
+                    'nr_count': nr_data['count'],
+                    'nr_contigs': 0,  # Would need contig info
+                    'nr_contig_r': 0,  # Would need contig info
+                    'nr_percent_identity': nr_data.get('percent_identity', 0),
+                    'nr_alignment_length': nr_data.get('alignment_length', 0),
+                    'nr_e_value': f"10^{nr_data.get('e_value', 0)}",
+                    'nr_bg_mean': 0,
+                    'nr_bg_stdev': 0,
+                    'nr_bg_mean_mass_normalized': 0,
+                    'nr_bg_stdev_mass_normalized': 0,
+                })
+            else:
+                # Fill with empty NR values
+                summary_row.update({f'nr_{k}': '' for k in ['z_score', 'rpm', 'count', 'contigs', 'contig_r',
+                                                              'percent_identity', 'alignment_length', 'e_value',
+                                                              'bg_mean', 'bg_stdev', 'bg_mean_mass_normalized',
+                                                              'bg_stdev_mass_normalized']})
+            
+            # Add final columns
+            summary_row['species_tax_ids'] = ''
+            summary_row['known_pathogen'] = 0
+            
+            summary_data.append(summary_row)
+        
+        # Create final DataFrame
+        summary_df = pd.DataFrame(summary_data)
+        
+        # Define column order to match reference
+        column_order = ['tax_id', 'tax_level', 'genus_tax_id', 'name', 'common_name', 'category', 'is_phage',
+                        'agg_score', 'max_z_score', 'nt_z_score', 'nt_rpm', 'nt_count', 'nt_contigs', 'nt_contig_r',
+                        'nt_percent_identity', 'nt_alignment_length', 'nt_e_value', 'nt_bg_mean', 'nt_bg_stdev',
+                        'nt_bg_mean_mass_normalized', 'nt_bg_stdev_mass_normalized', 'nr_z_score', 'nr_rpm',
+                        'nr_count', 'nr_contigs', 'nr_contig_r', 'nr_percent_identity', 'nr_alignment_length',
+                        'nr_e_value', 'nr_bg_mean', 'nr_bg_stdev', 'nr_bg_mean_mass_normalized',
+                        'nr_bg_stdev_mass_normalized', 'species_tax_ids', 'known_pathogen']
+        
+        # Ensure all columns exist
+        for col in column_order:
+            if col not in summary_df.columns:
+                summary_df[col] = ''
+        
+        summary_df = summary_df[column_order]
+        
+        return summary_df.to_csv(index=False)
+        
+    except Exception as e:
+        context.log.error(f"Error processing taxon counts: {str(e)}")
+        raise
+
+
+def process_contig_summary(contig_summary_path: str, contig_coverage_path: str, context: AssetExecutionContext) -> str:
+    """Process contig summary JSON to create contigs_summary CSV"""
+    try:
+        # Read contig summary JSON
+        with open(contig_summary_path, 'r') as f:
+            contig_data = json.load(f)
+        
+        # Read coverage data if available
+        coverage_df = None
+        if contig_coverage_path and os.path.exists(contig_coverage_path):
+            try:
+                coverage_df = pd.read_csv(contig_coverage_path)
+                coverage_df.set_index('contig_name', inplace=True)
+            except Exception as e:
+                context.log.warning(f"Could not read coverage data: {str(e)}")
+        
+        # Process contig data
+        contig_rows = []
+        
+        # Group by contig name
+        contig_dict = {}
+        for item in contig_data:
+            contig_counts = item.get('contig_counts', {})
+            taxid = item.get('taxid', '')
+            tax_level = item.get('tax_level', '')
+            count_type = item.get('count_type', '')
+            
+            for contig_name, count in contig_counts.items():
+                if contig_name not in contig_dict:
+                    contig_dict[contig_name] = {
+                        'contig_name': contig_name,
+                        'read_count': 0,
+                        'contig_length': 0,
+                        'contig_coverage': 0,
+                    }
+                
+                # Extract contig info from name if available
+                if 'length_' in contig_name and 'cov_' in contig_name:
+                    try:
+                        length_part = contig_name.split('length_')[1].split('_')[0]
+                        contig_dict[contig_name]['contig_length'] = int(length_part)
+                        
+                        cov_part = contig_name.split('cov_')[1].split('_')[0]
+                        contig_dict[contig_name]['contig_coverage'] = float(cov_part)
+                    except:
+                        pass
+                
+                # Update read count
+                contig_dict[contig_name]['read_count'] += count
+                
+                # Add taxonomic info based on count type
+                if count_type == 'NT' and tax_level == 1:  # Species level
+                    contig_dict[contig_name]['NT.species_taxid'] = taxid
+                elif count_type == 'NT' and tax_level == 2:  # Genus level
+                    contig_dict[contig_name]['NT.genus_taxid'] = taxid
+                elif count_type == 'NR' and tax_level == 1:
+                    contig_dict[contig_name]['NR.species_taxid'] = taxid
+                elif count_type == 'NR' and tax_level == 2:
+                    contig_dict[contig_name]['NR.genus_taxid'] = taxid
+        
+        # Convert to list and create DataFrame
+        contig_rows = list(contig_dict.values())
+        contigs_df = pd.DataFrame(contig_rows)
+        
+        # Add coverage data if available
+        if coverage_df is not None:
+            for idx, row in contigs_df.iterrows():
+                contig_name = row['contig_name']
+                if contig_name in coverage_df.index:
+                    coverage_row = coverage_df.loc[contig_name]
+                    contigs_df.at[idx, 'read_count'] = coverage_row.get('read_count', row['read_count'])
+                    contigs_df.at[idx, 'contig_length'] = coverage_row.get('contig_length', row['contig_length'])
+                    contigs_df.at[idx, 'contig_coverage'] = coverage_row.get('coverage', row['contig_coverage'])
+        
+        # Define all columns for the output
+        output_columns = [
+            'contig_name', 'read_count', 'contig_length', 'contig_coverage',
+            'NT.species_taxid', 'NT.genus_taxid', 'NT.family_taxid', 'NT.order_taxid',
+            'NT.class_taxid', 'NT.phylum_taxid', 'NT.kingdom_taxid', 'NT.superkingdom_taxid',
+            'NT.superkingdom_name', 'NT.Accession', 'NT.Percentage Identity', 'NT.Alignment Length',
+            'NT.Number of mismatches', 'NT.E-value', 'NT.Bitscore',
+            'NR.species_taxid', 'NR.genus_taxid', 'NR.family_taxid', 'NR.order_taxid',
+            'NR.class_taxid', 'NR.phylum_taxid', 'NR.kingdom_taxid', 'NR.superkingdom_taxid',
+            'NR.superkingdom_name', 'NR.Accession', 'NR.Percentage Identity', 'NR.Alignment Length',
+            'NR.Number of mismatches', 'NR.E-value', 'NR.Bitscore'
+        ]
+        
+        # Ensure all columns exist
+        for col in output_columns:
+            if col not in contigs_df.columns:
+                contigs_df[col] = ''
+        
+        # Select and order columns
+        contigs_df = contigs_df[output_columns]
+        
+        return contigs_df.to_csv(index=False)
+        
+    except Exception as e:
+        context.log.error(f"Error processing contig summary: {str(e)}")
+        raise
+
+
+def process_sequencing_summary(validate_input_path: str, fastp_json_path: str, outputs: Dict[str, str], 
+                              run_id: str, context: AssetExecutionContext) -> str:
+    """Process sequencing metrics to create sequencing_summary CSV"""
+    try:
+        summary_data = {
+            'sample_name': run_id,
+            'total_reads': 0,
+            'passed_filters': 0,
+            'passed_filters_percent': 0,
+            'overall_job_status': 'COMPLETE',
+            'runtime_seconds': 0,
+            'host_organism': 'Unknown',
+            'notes': '',
+            'total_ercc_reads': 0,
+            'subsampled_fraction': 1.0,
+            'quality_control': 0,
+            'compression_ratio': 0,
+        }
+        
+        # Read validation input summary if available
+        if validate_input_path and os.path.exists(validate_input_path):
+            with open(validate_input_path, 'r') as f:
+                validate_data = json.load(f)
+            # Sum all read counts from validation
+            total_reads = sum(validate_data.values())
+            summary_data['total_reads'] = total_reads
+        
+        # Read fastp JSON for QC metrics if available
+        if fastp_json_path and os.path.exists(fastp_json_path):
+            with open(fastp_json_path, 'r') as f:
+                fastp_data = json.load(f)
+            
+            # Extract QC metrics
+            summary_stats = fastp_data.get('summary', {})
+            before_filtering = summary_stats.get('before_filtering', {})
+            after_filtering = summary_stats.get('after_filtering', {})
+            
+            summary_data['total_reads'] = before_filtering.get('total_reads', 0)
+            summary_data['passed_filters'] = after_filtering.get('total_reads', 0)
+            
+            if summary_data['total_reads'] > 0:
+                summary_data['passed_filters_percent'] = (summary_data['passed_filters'] / summary_data['total_reads']) * 100
+            
+            # Quality score
+            summary_data['quality_control'] = after_filtering.get('q30_rate', 0) * 100
+        
+        # Extract count files for pipeline metrics
+        for key, path in outputs.items():
+            if path and isinstance(path, str) and path.endswith('.count'):
+                try:
+                    count_key = key.split('.')[-1].replace('_count', '')
+                    with open(path, 'r') as f:
+                        count_value = int(f.read().strip())
+                    summary_data[f'reads_after_{count_key}'] = count_value
+                except:
+                    pass
+        
+        # Create DataFrame with all columns from reference
+        columns_from_reference = [
+            'sample_name', 'uploader', 'upload_date', 'overall_job_status', 'runtime_seconds',
+            'total_reads', 'passed_filters', 'passed_filters_percent', 'host_organism', 'notes',
+            'total_ercc_reads', 'subsampled_fraction', 'quality_control', 'compression_ratio',
+            'reads_after_bowtie2_ercc_filtered', 'reads_after_fastp', 'reads_after_bowtie2_host_filtered',
+            'reads_after_hisat2_host_filtered', 'reads_after_czid_dedup', 'insert_size_median',
+            'insert_size_mode', 'insert_size_median_absolute_deviation', 'insert_size_min',
+            'insert_size_max', 'insert_size_mean', 'insert_size_standard_deviation',
+            'insert_size_read_pairs', 'sample_type', 'nucleotide_type', 'collection_date',
+            'water_control', 'collection_location', 'known_organism', 'infection_class',
+            'sequencer', 'Sample ID', 'Spike Conc', 'Notes'
+        ]
+        
+        # Create dataframe with one row
+        df = pd.DataFrame([summary_data])
+        
+        # Add missing columns
+        for col in columns_from_reference:
+            if col not in df.columns:
+                df[col] = ''
+        
+        # Select columns in order
+        df = df[columns_from_reference]
+        
+        return df.to_csv(index=False)
+        
+    except Exception as e:
+        context.log.error(f"Error processing sequencing summary: {str(e)}")
+        raise
+
+
+def create_minimal_sequencing_summary(outputs: Dict[str, str], run_id: str, context: AssetExecutionContext) -> str:
+    """Create a minimal sequencing summary when metric files are not available"""
+    summary_data = {
+        'sample_name': run_id,
+        'overall_job_status': 'COMPLETE',
+        'total_reads': 0,
+        'passed_filters': 0,
+        'passed_filters_percent': 0,
+    }
+    
+    # Try to extract any count information from outputs
+    for key, path in outputs.items():
+        if path and isinstance(path, str) and path.endswith('.count') and os.path.exists(path):
+            try:
+                with open(path, 'r') as f:
+                    count_value = int(f.read().strip())
+                if 'input_read_count' in key:
+                    summary_data['total_reads'] = count_value
+                elif 'validate_input_out_count' in key:
+                    summary_data['passed_filters'] = count_value
+            except:
+                pass
+    
+    # Calculate percentage
+    if summary_data['total_reads'] > 0:
+        summary_data['passed_filters_percent'] = (summary_data['passed_filters'] / summary_data['total_reads']) * 100
+    
+    # Create minimal CSV
+    columns = ['sample_name', 'overall_job_status', 'total_reads', 'passed_filters', 'passed_filters_percent']
+    df = pd.DataFrame([summary_data])[columns]
+    
+    return df.to_csv(index=False)

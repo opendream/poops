@@ -78,6 +78,20 @@ class BatchFastqIOManager(ConfigurableIOManager):
         """
         partition_dir = self._get_partition_dir(context)
         
+        # Determine what type of data to load based on the asset step name
+        step_name = context.step_key
+        upstream_output_name = context.upstream_output.name if context.upstream_output else ""
+        
+        # If this is for processed_fastq_results asset, prioritize miniwdl results
+        if step_name == "processed_fastq_results" or upstream_output_name == "czid_workflow_results":
+            # Check if this is loading miniwdl results
+            miniwdl_results_file = os.path.join(partition_dir, "miniwdl_results.json")
+            if os.path.exists(miniwdl_results_file):
+                # Load miniwdl results
+                with open(miniwdl_results_file, 'r') as f:
+                    return json.load(f)
+        
+        # For other assets (like czid_workflow_execution), check for input files first
         # Check if this is loading file paths (input_files.txt exists)
         metadata_file = os.path.join(partition_dir, "input_files.txt")
         if os.path.exists(metadata_file):
@@ -90,7 +104,7 @@ class BatchFastqIOManager(ConfigurableIOManager):
                         file_paths.append(file_path)
             return file_paths
         
-        # Check if this is loading miniwdl results
+        # Check if this is loading miniwdl results (fallback)
         miniwdl_results_file = os.path.join(partition_dir, "miniwdl_results.json")
         if os.path.exists(miniwdl_results_file):
             # Load miniwdl results

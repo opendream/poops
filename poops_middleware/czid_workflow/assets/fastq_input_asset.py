@@ -9,7 +9,7 @@ from czid_workflow.resources import FastqDataLocationResource
 @asset(
     partitions_def=fastq_run_partitions,
     required_resource_keys={"fastq_data_location"},
-    io_manager_key="batch_fastq_io_manager"
+    io_manager_key="fastq_input_io_manager"
 )
 def fastq_input_files(context: AssetExecutionContext) -> List[str]:
     """

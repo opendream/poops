@@ -9,7 +9,7 @@ from czid_workflow.resources import CzidWorkflowsResource, FastqOutputLocationRe
 @asset(
     partitions_def=fastq_run_partitions,
     required_resource_keys={"czid_workflows", "fastq_output_location"},
-    io_manager_key="batch_fastq_io_manager"
+    io_manager_key="miniwdl_results_io_manager"
 )
 def czid_workflow_results(context: AssetExecutionContext, fastq_input_files: List[str]) -> Dict[str, Any]:
     """
