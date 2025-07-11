@@ -81,6 +81,14 @@ Please provide your analysis in the JSON format specified in the prompt."""
         """
         client = self.create_client()
 
+        # Check if this is the unknown pathogen workflow (simplified format)
+        if detection_batch and 'BLAST' in detection_batch[0]:
+            return self._analyze_unknown_pathogen_batch(client, system_prompt, detection_batch)
+        else:
+            return self._analyze_known_pathogen_batch(client, system_prompt, detection_batch)
+
+    def _analyze_known_pathogen_batch(self, client, system_prompt: str, detection_batch: list) -> list:
+        """Analyze known pathogen detections."""
         # Format the user message with all detections
         user_message = f"Please analyze the following {len(detection_batch)} viral detections:\n\n"
 
@@ -107,6 +115,49 @@ Sample Metadata:
         user_message += """Note: Coverage statistics, negative control presence, and virulence genes are not available in this pipeline.
 
 Please provide your analysis as a JSON array where each element corresponds to the detection number above, following the format specified in the prompt."""
+
+        response = client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_message}
+            ],
+            response_format={"type": "json_object"}
+        )
+
+        import json
+        result = json.loads(response.choices[0].message.content)
+
+        # Handle both array and object with 'detections' key
+        if isinstance(result, list):
+            return result
+        elif isinstance(result, dict) and 'detections' in result:
+            return result['detections']
+        else:
+            # Fallback: try to extract array from any key
+            for key, value in result.items():
+                if isinstance(value, list):
+                    return value
+            return [result]  # Single result wrapped in array
+
+    def _analyze_unknown_pathogen_batch(self, client, system_prompt: str, detection_batch: list) -> list:
+        """Analyze unknown pathogen detections with simplified format."""
+        # Very concise format for unknown pathogen workflow
+        user_message = f"Analyze {len(detection_batch)} BLAST-identified viral detections:\n\n"
+
+        for i, detection_data in enumerate(detection_batch, 1):
+            blast_data = detection_data.get('BLAST', {})
+            metrics = detection_data.get('Metrics', {})
+            context = detection_data.get('Context', {})
+            
+            user_message += f"""#{i}: {blast_data.get('Species', 'Unknown')} (TaxID: {blast_data.get('TaxID', 'N/A')})
+BLAST: {blast_data.get('Identity', 0)}% ID, {blast_data.get('Coverage', 0)}% cov, E={blast_data.get('EValue', 'N/A')}, Score={blast_data.get('BitScore', 0)}, Conf={blast_data.get('Confidence', 'N/A')}
+Reads: NT={metrics.get('NT_Reads', 0)} ({metrics.get('NT_RPM', 0)} RPM), NR={metrics.get('NR_Reads', 0)} ({metrics.get('NR_RPM', 0)} RPM), Z={metrics.get('Z_Score', 0)}
+Sample: {detection_data.get('Sample', 'N/A')}, Host: {context.get('Host', 'N/A')}, Type: {context.get('SampleType', 'N/A')}, Control: {context.get('WaterControl', 'N/A')}
+
+"""
+
+        user_message += "Return JSON array with simplified analysis for each detection."
 
         response = client.chat.completions.create(
             model=self.model,
