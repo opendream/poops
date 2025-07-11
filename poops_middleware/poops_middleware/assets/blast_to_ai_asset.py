@@ -1,6 +1,7 @@
 import os
 import asyncio
 import time
+import random
 from typing import Any, Dict, List
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -56,7 +57,7 @@ def blast_to_ai_asset(
         context.log.warning("No unknown pathogen data available for merging")
         return pd.DataFrame()
     
-    # Merge BLAST results with unknown pathogen data
+    # Merge BLAST results with unknown pathogen data (only rows with BLAST results)
     merged_data = merge_blast_with_unknown_pathogen(
         contig_blast_results_filter, 
         filtered_unknown_pathogen_asset, 
@@ -129,33 +130,21 @@ def blast_to_ai_asset(
     for info in batch_info:
         context.log.info(f"  {info}")
     
-    # Process batches in parallel
+    # Process batches sequentially to avoid rate limits
     all_results = []
     
-    if max_concurrent <= 1:
-        # Sequential processing if concurrency is disabled
-        for i, batch in enumerate(batches):
-            context.log.info(f"Processing batch {i+1}/{len(batches)} sequentially")
+    # Always use sequential processing for unknown pathogen workflow to manage rate limits
+    context.log.info(f"Processing {len(batches)} batches sequentially to avoid rate limits")
+    for i, batch in enumerate(batches):
+        context.log.info(f"Processing batch {i+1}/{len(batches)}")
+        try:
             batch_results = process_unknown_pathogen_batch_sync(context, batch, system_prompt, i+1)
             all_results.extend(batch_results)
-    else:
-        # Parallel processing with ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
-            # Submit all batch processing tasks
-            futures = {
-                executor.submit(process_unknown_pathogen_batch_sync, context, batch, system_prompt, i+1): i
-                for i, batch in enumerate(batches)
-            }
-            
-            # Collect results as they complete
-            for future in as_completed(futures):
-                batch_idx = futures[future]
-                try:
-                    batch_results = future.result()
-                    all_results.extend(batch_results)
-                    context.log.info(f"Completed batch {batch_idx+1}/{len(batches)}")
-                except Exception as e:
-                    context.log.error(f"Error processing batch {batch_idx+1}: {str(e)}")
+            context.log.info(f"Completed batch {i+1}/{len(batches)} successfully")
+        except Exception as e:
+            context.log.error(f"Error processing batch {i+1}: {str(e)}")
+            # Continue with next batch instead of failing completely
+            continue
     
     # Create results dataframe
     results_df = pd.DataFrame(all_results)
@@ -202,6 +191,7 @@ def merge_blast_with_unknown_pathogen(
     unknown_pathogen_data['tax_id'] = unknown_pathogen_data['tax_id'].astype(str)
     
     # Merge on tax_id (original_tax_id from BLAST matches tax_id from unknown pathogen)
+    # Use 'inner' join to ONLY include rows that have BLAST results
     merged_data = pd.merge(
         blast_results,
         unknown_pathogen_data[[
@@ -213,7 +203,7 @@ def merge_blast_with_unknown_pathogen(
         ]],
         left_on='original_tax_id',
         right_on='tax_id',
-        how='inner',
+        how='inner',  # This ensures we only get rows that exist in BLAST results
         suffixes=('', '_unknown')
     )
     
@@ -226,6 +216,7 @@ def merge_blast_with_unknown_pathogen(
     # Log merge statistics
     merge_rate = (len(merged_data) / len(blast_results) * 100) if len(blast_results) > 0 else 0
     context.log.info(f"Merge rate: {merge_rate:.1f}% of BLAST results matched with unknown pathogen data")
+    context.log.info(f"Processing only {len(merged_data)} records with BLAST results (NOT all {len(unknown_pathogen_data)} unknown pathogen records)")
     
     return merged_data
 
@@ -278,12 +269,8 @@ def process_unknown_pathogen_batch_sync(
         # Get OpenAI client from resources
         client = context.resources.openai_client
         
-        # Add rate limiting for unknown pathogen workflow
-        context.log.info(f"Adding rate limiting delay before processing batch {batch_num}")
-        time.sleep(2)  # 2 second delay between batches
-        
-        # Use the batch analysis method from the OpenAI resource
-        analyses = client.analyze_pathogen_batch(system_prompt, batch_data)
+        # Process with retry logic for rate limits
+        analyses = process_with_retry(client, system_prompt, batch_data, batch_num, context)
         
         # Process each analysis result
         for i, analysis in enumerate(analyses):
@@ -381,3 +368,73 @@ def process_unknown_pathogen_batch_sync(
             })
     
     return results
+
+
+def process_with_retry(client, system_prompt: str, batch_data: list, batch_num: int, context: AssetExecutionContext, max_retries: int = 5):
+    """
+    Process batch with exponential backoff retry logic for rate limits.
+    
+    Args:
+        client: OpenAI client
+        system_prompt: System prompt
+        batch_data: Data to process
+        batch_num: Batch number for logging
+        context: Dagster context
+        max_retries: Maximum number of retries
+        
+    Returns:
+        Analysis results from OpenAI
+    """
+    import re
+    
+    for attempt in range(max_retries):
+        try:
+            # Add progressive delay between attempts
+            if attempt > 0:
+                # Base delay increases with each attempt
+                base_delay = min(2 ** attempt, 60)  # Cap at 60 seconds
+                # Add random jitter to avoid thundering herd
+                jitter = random.uniform(0.1, 0.5) * base_delay
+                total_delay = base_delay + jitter
+                context.log.info(f"Batch {batch_num}, attempt {attempt + 1}: waiting {total_delay:.1f}s before retry")
+                time.sleep(total_delay)
+            else:
+                # Initial delay to spread out requests
+                initial_delay = random.uniform(1, 3)
+                context.log.info(f"Batch {batch_num}: initial delay {initial_delay:.1f}s")
+                time.sleep(initial_delay)
+            
+            # Make the API call
+            context.log.info(f"Batch {batch_num}, attempt {attempt + 1}: calling OpenAI API")
+            analyses = client.analyze_pathogen_batch(system_prompt, batch_data)
+            context.log.info(f"Batch {batch_num}: successfully processed on attempt {attempt + 1}")
+            return analyses
+            
+        except Exception as e:
+            error_str = str(e)
+            context.log.warning(f"Batch {batch_num}, attempt {attempt + 1} failed: {error_str}")
+            
+            # Check if it's a rate limit error
+            if "rate_limit_exceeded" in error_str or "429" in error_str:
+                # Try to extract wait time from error message
+                wait_time_match = re.search(r'try again in (\d+\.?\d*)s', error_str)
+                if wait_time_match:
+                    suggested_wait = float(wait_time_match.group(1))
+                    # Add buffer time to suggested wait
+                    wait_time = suggested_wait + random.uniform(0.5, 2.0)
+                    context.log.info(f"Rate limit hit, waiting {wait_time:.1f}s as suggested by API")
+                    time.sleep(wait_time)
+                
+                # Continue to next attempt for rate limits
+                if attempt < max_retries - 1:
+                    continue
+                else:
+                    context.log.error(f"Batch {batch_num}: Max retries ({max_retries}) exceeded for rate limit")
+                    raise e
+            else:
+                # For non-rate-limit errors, fail immediately
+                context.log.error(f"Batch {batch_num}: Non-rate-limit error, failing immediately")
+                raise e
+    
+    # Should not reach here
+    raise Exception(f"Batch {batch_num}: Failed after {max_retries} attempts")
