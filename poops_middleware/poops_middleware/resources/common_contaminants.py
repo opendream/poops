@@ -67,7 +67,7 @@ COMMON_CONTAMINANT_TAXA = {
     38018: "Bacteriophage sp.",  # General bacteriophage class
     2960088: "Crassvirales sp.",
     2748378: "Cressdnaviricota sp.",
-    2809572: "Mitoviridae sp."
+    2809572: "Mitoviridae sp.",
 
     # Common viral contaminants in reagents
     10798: "Escherichia virus PhiX174", # PhiX is commonly used as control in Illumina sequencing
