@@ -2,6 +2,7 @@ import pandas as pd
 from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
+from ..resources.common_contaminants import is_known_contaminant
 from .contig_blast_executor import contig_blast_executor
 
 
@@ -44,6 +45,9 @@ def contig_blast_results_filter(
 
     # Apply basic quality filters
     filtered_df = apply_quality_filters(filtered_df, context)
+    
+    # Filter out known contaminants
+    filtered_df = filter_known_contaminants(filtered_df, context)
 
     # Assign confidence levels
     filtered_df = assign_confidence_levels(filtered_df, context)
@@ -212,4 +216,47 @@ def remove_redundant_matches(df: pd.DataFrame, context: AssetExecutionContext) -
 
     context.log.info(f"Removed {removed_count} redundant matches, keeping best match per contig")
 
+    return filtered_df
+
+
+def filter_known_contaminants(df: pd.DataFrame, context: AssetExecutionContext) -> pd.DataFrame:
+    """
+    Filter out known laboratory contaminants and phages.
+    
+    Args:
+        df: DataFrame with BLAST results
+        context: Dagster asset execution context
+        
+    Returns:
+        DataFrame with contaminants removed
+    """
+    initial_count = len(df)
+    
+    # Create a mask for non-contaminants (ones we want to keep)
+    non_contaminant_mask = ~df.apply(
+        lambda row: is_known_contaminant(int(row['tax_id']), row['scientific_name']), 
+        axis=1
+    )
+    
+    # Apply the filter
+    filtered_df = df[non_contaminant_mask].copy()
+    
+    # Calculate statistics
+    contaminant_count = initial_count - len(filtered_df)
+    contaminant_rate = (contaminant_count / initial_count * 100) if initial_count > 0 else 0
+    
+    # Log filtering statistics
+    context.log.info(f"Contaminant filtering results:")
+    context.log.info(f"  Total before filtering: {initial_count}")
+    context.log.info(f"  Contaminants removed: {contaminant_count} ({contaminant_rate:.1f}%)")
+    context.log.info(f"  Results after contaminant filtering: {len(filtered_df)}")
+    
+    # Log sample of removed contaminants if any were found
+    if contaminant_count > 0:
+        contaminants_removed = df[~non_contaminant_mask].copy()
+        context.log.info("Sample removed contaminants:")
+        sample_contaminants = contaminants_removed[['tax_id', 'scientific_name']].head(5)
+        for _, row in sample_contaminants.iterrows():
+            context.log.info(f"  {row['scientific_name']} (tax_id: {row['tax_id']})")
+    
     return filtered_df

@@ -2,23 +2,35 @@ import pandas as pd
 from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
+from ..resources.common_contaminants import is_known_contaminant
 from .pathogen_classification import pathogen_classification_asset
 
 
 @asset(
     partitions_def=batch_partitions,
     io_manager_key="batch_csv_io_manager",
-    description="Filters unknown pathogen data based on read count and RPM thresholds",
+    description="Filters unknown pathogen data based on read count, RPM thresholds, and removes known contaminants",
 )
 def filtered_unknown_pathogen_asset(
     context: AssetExecutionContext, unknown_pathogen_asset: pd.DataFrame
 ) -> pd.DataFrame:
     """
-    Filters unknown pathogen data based on specified thresholds.
+    Filters unknown pathogen data based on specified thresholds and removes known contaminants.
     
     Applies filtering criteria to unknown pathogens:
-    - High nt_count > 50 OR
-    - nt_rpm > 10
+    (
+        - nt_count > 50 OR
+        - nt_rpm > 10 OR
+        - nr_count > 50 OR
+        - nr_rpm > 10
+    )
+    AND
+    (
+        - nt_contigs > 1 OR
+        - nr_contigs > 1
+    )
+    
+    Then removes any known laboratory contaminants or common phages.
     
     Args:
         context: Dagster asset execution context
@@ -26,6 +38,7 @@ def filtered_unknown_pathogen_asset(
         
     Returns:
         DataFrame with filtered unknown pathogen data meeting threshold criteria
+        and not matching known contaminants
     """
     context.log.info(f"Processing {len(unknown_pathogen_asset)} unknown pathogen records")
     
@@ -33,25 +46,67 @@ def filtered_unknown_pathogen_asset(
         context.log.warning("No unknown pathogen data to filter")
         return pd.DataFrame()
     
-    # Apply filtering criteria: (nt_count > 50 OR nt_rpm > 10) OR (nr_count > 50 OR nr_rpm > 10)
-    filter_mask = (
+    # Apply filtering criteria: 
+    # (nt_count > 50 OR nt_rpm > 10 OR nr_count > 50 OR nr_rpm > 10) AND (nt_contigs > 1 OR nr_contigs > 1)
+    count_rpm_mask = (
         (unknown_pathogen_asset["nt_count"] > 50) |
         (unknown_pathogen_asset["nt_rpm"] > 10) |
         (unknown_pathogen_asset["nr_count"] > 50) |
         (unknown_pathogen_asset["nr_rpm"] > 10)
     )
     
+    contig_mask = (
+        (unknown_pathogen_asset["nt_contigs"] > 1) |
+        (unknown_pathogen_asset["nr_contigs"] > 1)
+    )
+    
+    filter_mask = count_rpm_mask & contig_mask
+    
+    # Apply initial threshold filtering
     filtered_data = unknown_pathogen_asset[filter_mask].copy()
     
-    # Log filtering statistics
+    # Log filtering statistics for thresholds
     total_records = len(unknown_pathogen_asset)
-    filtered_records = len(filtered_data)
-    filter_rate = (filtered_records / total_records * 100) if total_records > 0 else 0
+    threshold_filtered_records = len(filtered_data)
+    threshold_filter_rate = (threshold_filtered_records / total_records * 100) if total_records > 0 else 0
     
-    context.log.info(f"Filtering results:")
+    context.log.info(f"Threshold filtering results:")
     context.log.info(f"  Total unknown pathogens: {total_records}")
-    context.log.info(f"  Records meeting criteria: {filtered_records} ({filter_rate:.1f}%)")
-    context.log.info(f"  Filtered out: {total_records - filtered_records} ({100 - filter_rate:.1f}%)")
+    context.log.info(f"  Records meeting threshold criteria: {threshold_filtered_records} ({threshold_filter_rate:.1f}%)")
+    
+    # Filter out known contaminants and phages
+    if not filtered_data.empty:
+        # Create mask for non-contaminants (ones we want to keep)
+        non_contaminant_mask = ~filtered_data.apply(
+            lambda row: is_known_contaminant(row['tax_id'], row['name']), 
+            axis=1
+        )
+        
+        # Count contaminants being removed
+        contaminants_removed = filtered_data[~non_contaminant_mask].copy()
+        contaminant_count = len(contaminants_removed)
+        
+        # Apply the filter
+        filtered_data = filtered_data[non_contaminant_mask]
+        
+        # Log contaminant filtering statistics
+        contaminant_filter_rate = (contaminant_count / threshold_filtered_records * 100) if threshold_filtered_records > 0 else 0
+        context.log.info(f"Contaminant filtering results:")
+        context.log.info(f"  Contaminants removed: {contaminant_count} ({contaminant_filter_rate:.1f}%)")
+        
+        if contaminant_count > 0:
+            context.log.info("Sample removed contaminants:")
+            sample_contaminants = contaminants_removed[['tax_id', 'name']].head(5)
+            for _, row in sample_contaminants.iterrows():
+                context.log.info(f"  {row['name']} (tax_id: {row['tax_id']})")
+    
+    # Calculate final filtering statistics
+    final_filtered_records = len(filtered_data)
+    final_filter_rate = (final_filtered_records / total_records * 100) if total_records > 0 else 0
+    
+    context.log.info(f"Final filtering results:")
+    context.log.info(f"  Records retained: {final_filtered_records} ({final_filter_rate:.1f}%)")
+    context.log.info(f"  Total filtered out: {total_records - final_filtered_records} ({100 - final_filter_rate:.1f}%)")
     
     # Log breakdown by criteria
     if not unknown_pathogen_asset.empty:
@@ -59,18 +114,29 @@ def filtered_unknown_pathogen_asset(
         nt_rpm_mask = unknown_pathogen_asset["nt_rpm"] > 10
         nr_count_mask = unknown_pathogen_asset["nr_count"] > 50
         nr_rpm_mask = unknown_pathogen_asset["nr_rpm"] > 10
+        nt_contigs_mask = unknown_pathogen_asset["nt_contigs"] > 1
+        nr_contigs_mask = unknown_pathogen_asset["nr_contigs"] > 1
         
         context.log.info("Filtering criteria breakdown:")
         context.log.info(f"  nt_count > 50: {nt_count_mask.sum()} records")
         context.log.info(f"  nt_rpm > 10: {nt_rpm_mask.sum()} records")
         context.log.info(f"  nr_count > 50: {nr_count_mask.sum()} records")
         context.log.info(f"  nr_rpm > 10: {nr_rpm_mask.sum()} records")
+        context.log.info(f"  nt_contigs > 1: {nt_contigs_mask.sum()} records")
+        context.log.info(f"  nr_contigs > 1: {nr_contigs_mask.sum()} records")
+        context.log.info(f"  Count/RPM criteria met: {count_rpm_mask.sum()} records")
+        context.log.info(f"  Contig criteria met: {contig_mask.sum()} records")
+        context.log.info(f"  All threshold criteria met: {filter_mask.sum()} records")
     
-    # Log sample of filtered data
+    # Log sample of final filtered data
     if not filtered_data.empty:
-        context.log.info("Sample filtered unknown pathogens:")
-        sample_data = filtered_data[['tax_id', 'name', 'nt_count', 'nt_rpm', 'nr_count', 'nr_rpm']].head(5)
+        context.log.info("Sample filtered unknown pathogens (after all filtering):")
+        sample_data = filtered_data[['tax_id', 'name', 'nt_count', 'nt_rpm', 'nt_contigs', 'nr_count', 'nr_rpm', 'nr_contigs']].head(5)
         for _, row in sample_data.iterrows():
-            context.log.info(f"  {row['name']} (tax_id: {row['tax_id']}) -> NT: count={row['nt_count']}, rpm={row['nt_rpm']:.2f} | NR: count={row['nr_count']}, rpm={row['nr_rpm']:.2f}")
+            context.log.info(
+                f"  {row['name']} (tax_id: {row['tax_id']}) -> "
+                f"NT: count={row['nt_count']}, rpm={row['nt_rpm']:.2f}, contigs={row['nt_contigs']} | "
+                f"NR: count={row['nr_count']}, rpm={row['nr_rpm']:.2f}, contigs={row['nr_contigs']}"
+            )
     
     return filtered_data

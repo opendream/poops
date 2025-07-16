@@ -5,6 +5,7 @@ from typing import Dict, List, Tuple, Set
 from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
+from ..resources.common_contaminants import is_known_contaminant
 from .filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
 
 
@@ -151,20 +152,49 @@ def process_sample_contigs(
 
         # Find contigs where NT or NR tax_id matches target tax_ids
         matching_contigs = {}  # contig_name -> matching_tax_id
+        contaminant_count = 0
         
         for _, row in contig_df.iterrows():
             contig_name = row['contig_name']  # Column C
             nt_tax_id = str(row.get('NT.species_taxid', ''))  # Column D
             nr_tax_id = str(row.get('NR.species_taxid', ''))  # Column E
             
-            # Check if NT tax_id matches any target
+            # For NT tax_id: Check if it matches any target and is NOT a known contaminant
             if nt_tax_id in target_tax_ids:
+                # Get the taxon name if available, otherwise use an empty string
+                nt_name = str(row.get('NT.species_name', ''))
+                
+                # Skip known contaminants (including Caudoviricetes)
+                try:
+                    if is_known_contaminant(nt_tax_id, nt_name):
+                        contaminant_count += 1
+                        context.log.debug(f"Filtered out contaminant: {nt_name} (tax_id: {nt_tax_id})")
+                        continue
+                except Exception as e:
+                    context.log.warning(f"Error checking contaminant status for {nt_tax_id}: {str(e)}")
+                
                 matching_contigs[contig_name] = nt_tax_id
                 continue
                 
-            # Check if NR tax_id matches any target
+            # For NR tax_id: Check if it matches any target and is NOT a known contaminant
             if nr_tax_id in target_tax_ids:
+                # Get the taxon name if available, otherwise use an empty string
+                nr_name = str(row.get('NR.species_name', ''))
+                
+                # Skip known contaminants (including Caudoviricetes)
+                try:
+                    if is_known_contaminant(nr_tax_id, nr_name):
+                        contaminant_count += 1
+                        context.log.debug(f"Filtered out contaminant: {nr_name} (tax_id: {nr_tax_id})")
+                        continue
+                except Exception as e:
+                    context.log.warning(f"Error checking contaminant status for {nr_tax_id}: {str(e)}")
+                
                 matching_contigs[contig_name] = nr_tax_id
+        
+        # Log contaminant filtering
+        if contaminant_count > 0:
+            context.log.info(f"Filtered out {contaminant_count} contigs that matched known contaminants")
 
         context.log.info(f"Found {len(matching_contigs)} contigs matching target tax_ids")
         

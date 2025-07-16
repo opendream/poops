@@ -5,6 +5,7 @@ from typing import Dict
 from dagster import AssetExecutionContext, asset, get_dagster_logger
 
 from ..partitions import batch_partitions
+from ..resources.common_contaminants import is_known_contaminant
 from .filtered_fasta_sequences_asset import filtered_fasta_sequences_asset
 
 
@@ -176,6 +177,37 @@ def convert_blast_results_to_dataframe(blast_results: dict, context: AssetExecut
     df['blast_database'] = blast_results.get('parameters', {}).get('database', 'nt_viruses')
     df['blast_evalue_threshold'] = blast_results.get('parameters', {}).get('evalue', '1e-10')
     df['blast_max_targets'] = blast_results.get('parameters', {}).get('max_target_seqs', 3)
+    
+    # Filter out Caudoviricetes and other known contaminants before further processing
+    initial_count = len(df)
+    context.log.info(f"Checking {initial_count} BLAST results for known contaminants")
+    
+    # Create a mask for results that are NOT contaminants (ones we want to keep)
+    try:
+        non_contaminant_mask = ~df.apply(
+            lambda row: is_known_contaminant(row.get('subject_tax_id'), row.get('subject_sci_name', '')), 
+            axis=1
+        )
+        
+        # Apply the filter
+        df = df[non_contaminant_mask].copy()
+        
+        # Log filtering results
+        filtered_count = initial_count - len(df)
+        if filtered_count > 0:
+            context.log.info(f"Filtered out {filtered_count} BLAST results matching known contaminants")
+            context.log.info(f"Remaining BLAST results after contaminant filtering: {len(df)}")
+            
+            # Show examples of what was filtered (for debugging)
+            contaminants = pd.DataFrame(results)[~non_contaminant_mask]
+            if not contaminants.empty:
+                for idx, row in contaminants.head(5).iterrows():
+                    tax_id = row.get('subject_tax_id')
+                    name = row.get('subject_sci_name', 'Unknown')
+                    context.log.info(f"  Filtered contaminant: {name} (tax_id: {tax_id})")
+    except Exception as e:
+        context.log.warning(f"Error during contaminant filtering: {str(e)}")
+        context.log.warning("Continuing with unfiltered results")
     
     # Calculate additional metrics
     df['query_coverage'] = df['qcovs'] / 100.0  # Convert percentage to decimal
