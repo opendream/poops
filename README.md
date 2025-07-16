@@ -11,6 +11,9 @@ The pipeline processes raw metagenomic data, identifies potential pathogens, val
 - **Taxonomic Classification**: Analysis and classification of genomic sequences to identify pathogens
 - **Reference Database Integration**: Uses NCBI nr/nt databases and custom virus-host databases
 - **Multiple Confidence Levels**: True Positive, Moderate, False Positive, and Ambiguous detection classifications
+- **Contaminant Filtering**: Advanced filtering of known lab contaminants, phages, and common environmental microbes
+- **CZID Workflow Integration**: Direct integration with Chan Zuckerberg ID (CZID) metagenomics workflows
+- **Enhanced BLAST Analysis**: BLAST result filtering with confidence scoring and redundancy removal
 - **Machine Learning Enhancement**: LLM-driven analysis for improved detection and insights
 - **Comprehensive Reporting**: Generates detailed PDF/Markdown reports with expert analysis and recommendations
 - **Batch Processing**: Process multiple samples in batches with partition-based workflows
@@ -27,12 +30,18 @@ poops/
 │   └── specifications/      # Detailed specifications for components
 ├── poops_middleware/        # Main project code and configuration
 │   ├── blast_api/           # Node.js BLAST API service
+│   ├── czid_workflow/       # CZID integration package
+│   │   ├── assets/          # Assets for FASTQ processing
+│   │   ├── io_managers/     # I/O managers for FASTQ and workflow results
+│   │   ├── jobs/            # FASTQ processing job definitions
+│   │   ├── resources/       # CZID workflow resources
+│   │   └── sensors/         # FASTQ run detection sensors
 │   ├── poops_middleware/    # Core Python package
 │   │   ├── assets/          # Dagster assets for each processing step
 │   │   ├── io_managers/     # Custom I/O managers for batch data
 │   │   ├── jobs/            # Dagster job definitions
 │   │   ├── prompts/         # LLM prompt templates
-│   │   ├── resources/       # Resource definitions
+│   │   ├── resources/       # Resource definitions and shared utilities
 │   │   ├── sensors/         # File system monitoring sensors
 │   │   └── templates/       # Report templates
 │   ├── sampling_data/       # Sample data directory
@@ -97,7 +106,72 @@ The following environment variables control the pipeline's behavior:
 - `SAMPLING_OUTPUT_DIR`: Directory for processed outputs and reports
 - `OPENAI_API_KEY`: Your OpenAI API key for LLM integration
 - `LLM_TESTING_MODE`: Set to 'true' to use mock LLM responses for testing
+- `CZID_WORKFLOWS_PATH`: Path to the czid-workflows repository clone (required for CZID integration)
+- `MINIWDL_STORAGE_DIR`: Storage directory for miniwdl cache and intermediate files
+- `MINIWDL_TIMEOUT`: Timeout in seconds for miniwdl execution (default: 3600)
 - Database configuration (if using PostgreSQL)
+
+## CZID Workflow Integration
+
+The `czid_workflow` package provides direct integration with the Chan Zuckerberg ID (CZID) metagenomics pipeline, which uses Workflow Description Language (WDL) for execution.
+
+### Prerequisites
+
+1. **Clone the CZID Workflows Repository**:
+   ```bash
+   git clone https://github.com/chanzuckerberg/czid-workflows.git
+   cd czid-workflows
+   ```
+
+2. **Setup the Environment**:
+   ```bash
+   # Create and activate a virtual environment
+   python -m venv .venv
+   source .venv/bin/activate
+   
+   # Install dependencies
+   pip install -r requirements.txt
+   
+   # Install miniwdl
+   pip install miniwdl
+   ```
+
+3. **Set Required Environment Variables**:
+   ```bash
+   export CZID_WORKFLOWS_PATH=/path/to/czid-workflows
+   export MINIWDL_STORAGE_DIR=/path/to/storage/directory
+   ```
+
+### Running CZID Workflows
+
+The pipeline integrates CZID workflows in the following ways:
+
+1. **Automatic FASTQ Detection**:
+   - The `fastq_run_detector` sensor monitors a specified directory for new FASTQ files
+   - When paired-end FASTQ files are detected, they're automatically processed
+
+2. **Manual Processing**:
+   ```bash
+   cd poops_middleware
+   poetry run dagster job execute fastq_processing_job -c '{"ops": {"czid_workflow_results": {"config": {"run_id": "your_run_id"}}}}'
+   ```
+
+3. **WDL Execution Steps**:
+   The short-read-mngs workflow performs these steps:
+   - **Host Filtering**: Removes host DNA sequences
+   - **Non-Host Alignment**: Aligns remaining reads against reference databases
+   - **Post-Processing**: Performs taxonomic assignment and abundance estimation
+   - **Reporting**: Generates summary statistics and visualizations
+
+4. **Workflow Configuration**:
+   - The default configuration is set to process all reads without subsampling
+   - Output includes full taxonomic classification and statistical analysis
+
+5. **Accessing Results**:
+   - Processed results are available through the `processed_results` asset
+   - These are automatically integrated with the downstream POOPS pipeline
+   
+For more detailed information on the CZID workflows, refer to the [CZID Workflows Documentation](https://github.com/chanzuckerberg/czid-workflows/blob/main/workflows/short-read-mngs/README.md).
 
 ## Execution
 
@@ -117,12 +191,15 @@ The following environment variables control the pipeline's behavior:
 
 ## Pipeline Workflow
 
-1. **Data Ingestion**: Monitors for new sequencing data and ingests it into the pipeline
-2. **Taxonomic Classification**: Processes sequences to identify potential pathogens
-3. **Reference Matching**: Compares identified taxa with reference databases
-4. **Confidence Assessment**: Evaluates detections with confidence scoring
-5. **AI-Enhanced Analysis**: Uses LLMs to validate and enrich detection results
-6. **Report Generation**: Creates comprehensive reports with insights and recommendations
+1. **Data Ingestion**: Monitors for new FASTQ data and ingests it into the pipeline
+2. **CZID Processing**: Processes raw reads through the CZID metagenomic pipeline
+3. **Taxonomic Classification**: Identifies and classifies potential pathogens
+4. **Contaminant Filtering**: Removes known laboratory and environmental contaminants
+5. **BLAST Analysis**: Performs BLAST searches on filtered contigs for confirmation
+6. **Confidence Assessment**: Evaluates detections with multi-level confidence scoring
+7. **Reference Matching**: Compares identified taxa with virus-host reference databases
+8. **AI-Enhanced Analysis**: Uses LLMs to validate and enrich detection results
+9. **Report Generation**: Creates comprehensive reports with insights and recommendations
 
 ## Outputs
 
