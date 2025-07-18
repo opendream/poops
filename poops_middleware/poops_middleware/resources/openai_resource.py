@@ -68,7 +68,7 @@ Please provide your analysis in the JSON format specified in the prompt."""
         import json
         return json.loads(response.choices[0].message.content)
 
-    def analyze_pathogen_batch(self, system_prompt: str, detection_batch: list) -> list:
+    def analyze_pathogen_batch(self, system_prompt: str, detection_batch: list, context=None) -> list:
         """
         Analyze multiple pathogen detections in a single API call.
 
@@ -83,7 +83,7 @@ Please provide your analysis in the JSON format specified in the prompt."""
 
         # Check if this is the unknown pathogen workflow (simplified format)
         if detection_batch and 'BLAST' in detection_batch[0]:
-            return self._analyze_unknown_pathogen_batch(client, system_prompt, detection_batch)
+            return self._analyze_unknown_pathogen_batch(client, system_prompt, detection_batch, context)
         else:
             return self._analyze_known_pathogen_batch(client, system_prompt, detection_batch)
 
@@ -140,7 +140,7 @@ Please provide your analysis as a JSON array where each element corresponds to t
                     return value
             return [result]  # Single result wrapped in array
 
-    def _analyze_unknown_pathogen_batch(self, client, system_prompt: str, detection_batch: list) -> list:
+    def _analyze_unknown_pathogen_batch(self, client, system_prompt: str, detection_batch: list, context=None) -> list:
         """Analyze unknown pathogen detections with detailed format for unknown pathogen prompt."""
         # Detailed format for unknown pathogen workflow as specified in the prompt
         user_message = f"Please analyze the following {len(detection_batch)} BLAST-identified unknown pathogen detections:\n\n"
@@ -206,17 +206,59 @@ Please provide your analysis as a JSON array where each element corresponds to t
         user_message += json.dumps(detections_json, indent=2)
         user_message += "\n\nPlease provide your analysis following the structured format specified in the prompt. If analyzing multiple detections, return a JSON object with a 'detections' key containing an array of analysis objects, one per detection."
 
-        response = client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message}
-            ],
-            response_format={"type": "json_object"}
-        )
+        try:
+            response = client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_message}
+                ],
+                response_format={"type": "json_object"}
+            )
 
-        import json
-        result = json.loads(response.choices[0].message.content)
+            import json
+            result = json.loads(response.choices[0].message.content)
+        except Exception as e:
+            error_str = str(e)
+            
+            # Check for invalid_prompt error and log detailed information
+            if "invalid_prompt" in error_str.lower() and context:
+                # Build comprehensive debug message
+                debug_lines = [
+                    "=== INVALID_PROMPT ERROR DEBUGGING ===",
+                    f"Full error message: {error_str}",
+                    f"Model used: {self.model}",
+                    f"Number of detections in batch: {len(detection_batch)}",
+                    f"System prompt length: {len(system_prompt)} characters",
+                    f"System prompt preview (first 200 chars): {system_prompt[:200]}...",
+                    f"User message length: {len(user_message)} characters",
+                    f"User message preview (first 500 chars):",
+                    user_message[:500],
+                    "...",
+                    f"User message ending (last 200 chars): {user_message[-200:]}",
+                    "",
+                    "Detection details:"
+                ]
+                
+                for i, detection in enumerate(detection_batch):
+                    blast_data = detection.get('BLAST', {})
+                    species = blast_data.get('Species', 'Unknown')
+                    taxid = blast_data.get('TaxID', 'Unknown')
+                    sample = detection.get('Sample', 'Unknown')
+                    debug_lines.append(f"  Detection {i+1}: Sample={sample}, Species={species}, TaxID={taxid}")
+                
+                # Try to extract response ID if available
+                if hasattr(e, 'response') and hasattr(e.response, 'headers'):
+                    request_id = e.response.headers.get('x-request-id', 'Not available')
+                    debug_lines.append(f"OpenAI Request ID: {request_id}")
+                
+                debug_lines.append("=== END DEBUGGING INFO ===")
+                
+                # Log as single message
+                context.log.error("\n".join(debug_lines))
+            
+            # Re-raise the original exception
+            raise e
 
         # Handle the response based on number of detections
         if len(detection_batch) == 1:
