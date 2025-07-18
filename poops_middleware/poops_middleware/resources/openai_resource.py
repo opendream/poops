@@ -141,23 +141,70 @@ Please provide your analysis as a JSON array where each element corresponds to t
             return [result]  # Single result wrapped in array
 
     def _analyze_unknown_pathogen_batch(self, client, system_prompt: str, detection_batch: list) -> list:
-        """Analyze unknown pathogen detections with simplified format."""
-        # Very concise format for unknown pathogen workflow
-        user_message = f"Analyze {len(detection_batch)} BLAST-identified viral detections:\n\n"
-
+        """Analyze unknown pathogen detections with detailed format for unknown pathogen prompt."""
+        # Detailed format for unknown pathogen workflow as specified in the prompt
+        user_message = f"Please analyze the following {len(detection_batch)} BLAST-identified unknown pathogen detections:\n\n"
+        
+        # Convert batch data to JSON format expected by the prompt
+        import json
+        detections_json = []
+        
         for i, detection_data in enumerate(detection_batch, 1):
             blast_data = detection_data.get('BLAST', {})
             metrics = detection_data.get('Metrics', {})
             context = detection_data.get('Context', {})
+            blast_details = detection_data.get('BLASTDetails', {})
             
-            user_message += f"""#{i}: {blast_data.get('Species', 'Unknown')} (TaxID: {blast_data.get('TaxID', 'N/A')})
-BLAST: {blast_data.get('Identity', 0)}% ID, {blast_data.get('Coverage', 0)}% cov, E={blast_data.get('EValue', 'N/A')}, Score={blast_data.get('BitScore', 0)}, Conf={blast_data.get('Confidence', 'N/A')}
-Reads: NT={metrics.get('NT_Reads', 0)} ({metrics.get('NT_RPM', 0)} RPM), NR={metrics.get('NR_Reads', 0)} ({metrics.get('NR_RPM', 0)} RPM), Z={metrics.get('Z_Score', 0)}
-Sample: {detection_data.get('Sample', 'N/A')}, Host: {context.get('Host', 'N/A')}, Type: {context.get('SampleType', 'N/A')}, Control: {context.get('WaterControl', 'N/A')}
-
-"""
-
-        user_message += "Return JSON array with simplified analysis for each detection."
+            # Structure data according to unknown pathogen prompt format
+            detection_json = {
+                "DetectionNumber": i,
+                "SampleName": detection_data.get('Sample', 'Unknown'),
+                "ContigAnalysis": {
+                    "TotalContigs": 1,
+                    "ContigDetails": [{
+                        "ContigID": detection_data.get('Contig', 'Unknown'),
+                        "TopBLASTHit": {
+                            "Species": blast_data.get('Species', 'Unknown'),
+                            "TaxonomyID": str(blast_data.get('TaxID', 'Unknown')),
+                            "PercentIdentity": blast_data.get('Identity', 0),
+                            "AlignmentLength": blast_data.get('AlignmentLength', 0),
+                            "QueryCoverage": blast_data.get('Coverage', 0),
+                            "EValue": str(blast_data.get('EValue', 'N/A')),
+                            "BitScore": blast_data.get('BitScore', 0),
+                            "QueryStart": blast_data.get('QueryStart', 'N/A'),
+                            "QueryEnd": blast_data.get('QueryEnd', 'N/A'),
+                            "SubjectStart": blast_data.get('SubjectStart', 'N/A'),
+                            "SubjectEnd": blast_data.get('SubjectEnd', 'N/A'),
+                            "Mismatches": blast_data.get('Mismatches', 'N/A'),
+                            "GapOpens": blast_data.get('GapOpens', 'N/A')
+                        },
+                        "OriginalTaxID": str(blast_details.get('OriginalTaxID', 'Unknown')),
+                        "AssignmentConfidence": blast_data.get('Confidence', 'Unknown')
+                    }]
+                },
+                "MetagenomicQuantification": {
+                    "NT_ReadCount": metrics.get('NT_Reads', 0),
+                    "NT_RPM": metrics.get('NT_RPM', 0),
+                    "NT_Contigs": metrics.get('NT_Contigs', 0),
+                    "NR_ReadCount": metrics.get('NR_Reads', 0),
+                    "NR_RPM": metrics.get('NR_RPM', 0),
+                    "NR_Contigs": metrics.get('NR_Contigs', 0),
+                    "Z_Score": metrics.get('Z_Score', 0)
+                },
+                "ControlAndContext": {
+                    "NegativeControlStatus": "Absent" if context.get('WaterControl', 'No') == 'No' else "Present",
+                    "SampleMetadata": {
+                        "HostSpecies": context.get('Host', 'Unknown'),
+                        "GeographicLocation": context.get('Location', 'Unknown'),
+                        "SampleType": context.get('SampleType', 'Unknown')
+                    },
+                    "PipelineWorkflow": "Unknown Pathogen Workflow"
+                }
+            }
+            detections_json.append(detection_json)
+        
+        user_message += json.dumps(detections_json, indent=2)
+        user_message += "\n\nPlease provide your analysis following the structured format specified in the prompt. If analyzing multiple detections, return a JSON object with a 'detections' key containing an array of analysis objects, one per detection."
 
         response = client.chat.completions.create(
             model=self.model,
@@ -171,17 +218,35 @@ Sample: {detection_data.get('Sample', 'N/A')}, Host: {context.get('Host', 'N/A')
         import json
         result = json.loads(response.choices[0].message.content)
 
-        # Handle both array and object with 'detections' key
-        if isinstance(result, list):
-            return result
-        elif isinstance(result, dict) and 'detections' in result:
-            return result['detections']
+        # Handle the response based on number of detections
+        if len(detection_batch) == 1:
+            # Single detection - the result itself is the analysis
+            return [result]
         else:
-            # Fallback: try to extract array from any key
-            for key, value in result.items():
-                if isinstance(value, list):
-                    return value
-            return [result]  # Single result wrapped in array
+            # Multiple detections - look for array in response
+            if isinstance(result, list):
+                return result
+            elif isinstance(result, dict):
+                # Check for 'detections' key
+                if 'detections' in result and isinstance(result['detections'], list):
+                    return result['detections']
+                # Check for 'analyses' key
+                elif 'analyses' in result and isinstance(result['analyses'], list):
+                    return result['analyses']
+                # Check for numeric keys (detection_1, detection_2, etc.)
+                detections = []
+                for i in range(1, len(detection_batch) + 1):
+                    key = f"detection_{i}"
+                    if key in result:
+                        detections.append(result[key])
+                if detections:
+                    return detections
+                # Fallback: try to find any list in the result
+                for key, value in result.items():
+                    if isinstance(value, list) and len(value) == len(detection_batch):
+                        return value
+            # If all else fails, wrap single result in array
+            return [result]
 
 
 @resource(config_schema={"api_key": str, "model": str})

@@ -236,7 +236,13 @@ def convert_blast_results_to_dataframe(blast_results: dict, context: AssetExecut
         'blast_database': 'blast_database',
         'query_length': 'contig_length',
         'subject_length': 'subject_length',
-        'subject_title': 'subject_description'
+        'subject_title': 'subject_description',
+        'mismatches': 'mismatches',
+        'gap_opens': 'gap_opens',
+        'q_start': 'q_start',
+        'q_end': 'q_end',
+        's_start': 's_start',
+        's_end': 's_end'
     }
     
     # Select and rename columns
@@ -248,7 +254,8 @@ def convert_blast_results_to_dataframe(blast_results: dict, context: AssetExecut
         'identity_percent', 'alignment_length', 'e_value', 'bit_score',
         'query_coverage', 'subject_coverage', 'blast_database',
         'sample_name', 'contig_name', 'original_tax_id', 'contig_length',
-        'subject_length', 'subject_description'
+        'subject_length', 'subject_description', 'mismatches', 'gap_opens',
+        'q_start', 'q_end', 's_start', 's_end'
     ]
     
     # Ensure all expected columns exist
