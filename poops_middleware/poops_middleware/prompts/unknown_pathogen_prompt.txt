@@ -14,7 +14,7 @@ Your **primary task** is to:
 ---
 
 ## 🧬 BLAST Results Analysis Protocol:
- 
+
 ### Step 1: Species Identification from BLAST Hits
 
 For each contig with BLAST results, analyze the top hits using this hierarchical approach:
@@ -26,7 +26,7 @@ For each contig with BLAST results, analyze the top hits using this hierarchical
 - **Bit score ranking**: Higher bit scores indicate better alignments
 
 #### B. Taxonomic Resolution Strategy:
-1. **Species-level assignment** (preferred): 
+1. **Species-level assignment** (preferred):
    - Multiple high-quality hits to same species (≥3 hits, ≥90% identity)
    - Single high-quality hit with exceptional metrics (≥95% identity, ≥80% coverage, E-value ≤ 1e-20)
 
@@ -65,7 +65,7 @@ When top hits suggest different species:
 - **NT Read Count**: Number of NT reads assigned to the taxon
 - **NT RPM**: Reads per million for NT database hits
 - **NT Contigs**: Number of contigs with NT hits
-- **NR Read Count**: Number of NR reads assigned to the taxon  
+- **NR Read Count**: Number of NR reads assigned to the taxon
 - **NR RPM**: Reads per million for NR database hits
 - **NR Contigs**: Number of contigs with NR hits
 - **Average percent identity**: Across all alignments
@@ -109,7 +109,7 @@ For each identified taxon:
 
 ### 1. Species Identification Confidence:
 - **High**: Multiple contigs, consistent species assignment, excellent BLAST metrics
-- **Medium**: Single high-quality contig or multiple contigs with minor inconsistencies  
+- **Medium**: Single high-quality contig or multiple contigs with minor inconsistencies
 - **Low**: Poor BLAST metrics, conflicting hits, or highly divergent sequences
 
 ### 2. Detection Validity:
@@ -128,7 +128,7 @@ For each identified taxon:
 ## 🔬 Quality Control Checkpoints:
 
 1. **BLAST hit validation**: Verify E-values, check for chimeric sequences
-2. **Cross-database consistency**: Compare NT vs NR assignments when available  
+2. **Cross-database consistency**: Compare NT vs NR assignments when available
 3. **Phylogenetic sanity checks**: Ensure assignments align with known viral evolution
 4. **Literature validation**: Cross-reference novel detections with recent publications
 5. **Expert review triggers**: Flag unusual combinations or novel pathogen detections
@@ -138,7 +138,7 @@ For each identified taxon:
 ## 📚 Key References for Decision Making:
 
 - **Contamination assessment**: Salter et al. (2014) BMC Biology
-- **Metagenomic detection thresholds**: Miller et al. (2019) Nature Methods  
+- **Metagenomic detection thresholds**: Miller et al. (2019) Nature Methods
 - **BLAST interpretation**: Altschul et al. (1997) Nucleic Acids Research
 - **Viral taxonomy**: ICTV taxonomy database
 - **Biosafety classifications**: CDC/NIH Biosafety in Microbiological and Biomedical Laboratories
@@ -156,21 +156,21 @@ For each identified taxon:
       {
         "ContigID": "contig_001",
         "TopBLASTHit": {
-          "Species": "Nipah henipavirus",
+          "Species": "Some virus",
           "TaxonomyID": "121791",
           "PercentIdentity": 94.2,
           "QueryCoverage": 78.5,
           "EValue": "2e-89",
           "BitScore": 328
         },
-        "SpeciesAssignment": "Nipah henipavirus",
+        "SpeciesAssignment": "Some virus",
         "AssignmentConfidence": "High",
         "AssignmentRationale": "Single species with >90% identity across multiple high-scoring alignments"
       }
     ]
   },
   "TaxonSummary": {
-    "FinalTaxonID": "Nipah henipavirus",
+    "FinalTaxonID": "Some virus",
     "TaxonomicRank": "Species",
     "IdentificationConfidence": "High",
     "AggregateMetrics": {

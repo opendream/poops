@@ -17,6 +17,7 @@
 ## Summary of Findings
 
 - **Positive Detections:** {{positive_detections}} across {{samples_with_detections}} samples
+  {% if czid_hit_count or blast_hit_count %}- Detection Sources: {{czid_hit_count|default(0)}} CZID hits, {{blast_hit_count|default(0)}} BLAST hits{% endif %}
 - **Pathogen Categories:** {{pathogen_categories}}
 - **Confidence Breakdown:**
   - High: {{high_confidence}}
@@ -48,6 +49,31 @@
 - **PRIORITY PATHOGEN**
 {% endif %}
 
+{% endfor %}
+
+---
+
+## Per-Sample Pathogen Detection
+
+{% for sample in samples %}
+{% if sample.groups %}
+### Sample: {{ sample.name }}
+- **Total Detections:** {{ sample.total_detections }}
+- **Clinical Relevance:** {{ sample.clinical_relevance }}
+
+{% for group in sample.groups %}
+#### {{ group.name }} (Genus)
+{% for pathogen in group.pathogens %}
+- **{{ pathogen.taxon }}** 
+  - Detection Call: {{ pathogen.final_call }}
+  - Source: {{ pathogen.detection_source|default('CZID hit') }}
+  - Confidence: {{ pathogen.confidence_level|default(pathogen.alignment_quality) }}
+  {% if pathogen.priority_pathogen == 'Yes' %}- **PRIORITY PATHOGEN**{% endif %}
+  {% if pathogen.rationale %}- Rationale: {{ pathogen.rationale }}{% endif %}
+{% endfor %}
+{% endfor %}
+
+{% endif %}
 {% endfor %}
 
 ---
