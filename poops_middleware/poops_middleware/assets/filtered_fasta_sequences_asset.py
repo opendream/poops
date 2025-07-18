@@ -8,6 +8,9 @@ from ..partitions import batch_partitions
 from ..resources.common_contaminants import is_known_contaminant
 from .filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
 
+# Configuration: Maximum number of contigs to keep per tax_id per sample
+MAX_CONTIGS_PER_TAXID = int(os.getenv("MAX_CONTIGS_PER_TAXID", "3"))
+
 
 @asset(
     partitions_def=batch_partitions,
@@ -152,12 +155,14 @@ def process_sample_contigs(
 
         # Find contigs where NT or NR tax_id matches target tax_ids
         matching_contigs = {}  # contig_name -> matching_tax_id
+        contig_lengths = {}   # contig_name -> length
         contaminant_count = 0
         
         for _, row in contig_df.iterrows():
             contig_name = row['contig_name']  # Column C
             nt_tax_id = str(row.get('NT.species_taxid', ''))  # Column D
             nr_tax_id = str(row.get('NR.species_taxid', ''))  # Column E
+            contig_length = int(row.get('contig_length', 0))  # Get length from CSV
             
             # For NT tax_id: Check if it matches any target and is NOT a known contaminant
             if nt_tax_id in target_tax_ids:
@@ -174,6 +179,7 @@ def process_sample_contigs(
                     context.log.warning(f"Error checking contaminant status for {nt_tax_id}: {str(e)}")
                 
                 matching_contigs[contig_name] = nt_tax_id
+                contig_lengths[contig_name] = contig_length
                 continue
                 
             # For NR tax_id: Check if it matches any target and is NOT a known contaminant
@@ -191,6 +197,7 @@ def process_sample_contigs(
                     context.log.warning(f"Error checking contaminant status for {nr_tax_id}: {str(e)}")
                 
                 matching_contigs[contig_name] = nr_tax_id
+                contig_lengths[contig_name] = contig_length
         
         # Log contaminant filtering
         if contaminant_count > 0:
@@ -200,6 +207,13 @@ def process_sample_contigs(
         
         if not matching_contigs:
             return []
+        
+        # Filter to keep only top N contigs by length for each tax_id
+        filtered_contigs = filter_top_contigs_by_length(
+            matching_contigs, contig_lengths, MAX_CONTIGS_PER_TAXID, context
+        )
+        
+        context.log.info(f"After filtering by length: {len(filtered_contigs)} contigs (max {MAX_CONTIGS_PER_TAXID} per tax_id)")
 
         # Parse FASTA file (F3) and extract matching sequences
         filtered_sequences = []
@@ -212,11 +226,11 @@ def process_sample_contigs(
                 line = line.strip()
                 if line.startswith('>'):
                     # Process previous contig if it was a match
-                    if current_contig and current_contig in matching_contigs:
+                    if current_contig and current_contig in filtered_contigs:
                         filtered_sequences.append({
                             'sample_name': sample_name,
                             'contig_name': current_contig,
-                            'tax_id': matching_contigs[current_contig],
+                            'tax_id': filtered_contigs[current_contig],
                             'sequence': ''.join(current_sequence)
                         })
                     
@@ -227,11 +241,11 @@ def process_sample_contigs(
                     current_sequence.append(line)
             
             # Process last contig
-            if current_contig and current_contig in matching_contigs:
+            if current_contig and current_contig in filtered_contigs:
                 filtered_sequences.append({
                     'sample_name': sample_name,
                     'contig_name': current_contig,
-                    'tax_id': matching_contigs[current_contig],
+                    'tax_id': filtered_contigs[current_contig],
                     'sequence': ''.join(current_sequence)
                 })
 
@@ -241,3 +255,55 @@ def process_sample_contigs(
     except Exception as e:
         context.log.error(f"Error processing sample {sample_name}: {str(e)}")
         raise e
+
+
+def filter_top_contigs_by_length(
+    matching_contigs: Dict[str, str], 
+    contig_lengths: Dict[str, int], 
+    max_contigs_per_taxid: int,
+    context: AssetExecutionContext
+) -> Dict[str, str]:
+    """
+    Filter contigs to keep only the top N longest contigs for each tax_id.
+    
+    Args:
+        matching_contigs: Dictionary mapping contig_name -> tax_id
+        contig_lengths: Dictionary mapping contig_name -> length
+        max_contigs_per_taxid: Maximum number of contigs to keep per tax_id
+        context: Dagster context for logging
+        
+    Returns:
+        Filtered dictionary mapping contig_name -> tax_id
+    """
+    # Group contigs by tax_id
+    tax_id_to_contigs = {}
+    for contig_name, tax_id in matching_contigs.items():
+        if tax_id not in tax_id_to_contigs:
+            tax_id_to_contigs[tax_id] = []
+        tax_id_to_contigs[tax_id].append(contig_name)
+    
+    # Filter each tax_id group
+    filtered_contigs = {}
+    total_filtered_out = 0
+    
+    for tax_id, contigs in tax_id_to_contigs.items():
+        # Sort contigs by length (descending)
+        contigs_with_lengths = [(contig, contig_lengths.get(contig, 0)) for contig in contigs]
+        contigs_with_lengths.sort(key=lambda x: x[1], reverse=True)
+        
+        # Keep only top N contigs
+        kept_contigs = contigs_with_lengths[:max_contigs_per_taxid]
+        filtered_out_count = len(contigs_with_lengths) - len(kept_contigs)
+        total_filtered_out += filtered_out_count
+        
+        # Add to filtered result
+        for contig, length in kept_contigs:
+            filtered_contigs[contig] = tax_id
+        
+        if filtered_out_count > 0:
+            context.log.info(f"Tax_id {tax_id}: kept {len(kept_contigs)}/{len(contigs)} contigs (filtered {filtered_out_count} shorter contigs)")
+    
+    if total_filtered_out > 0:
+        context.log.info(f"Total contigs filtered out by length: {total_filtered_out}")
+    
+    return filtered_contigs
