@@ -2,9 +2,10 @@ import json
 import os
 import pandas as pd
 from dagster import asset, AssetExecutionContext
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Set
 
 from czid_workflow.partitions import fastq_run_partitions
+from czid_workflow.resources.pathogen_list import fetch_pathogen_list, FALLBACK_PATHOGENS
 
 
 @asset(
@@ -16,9 +17,22 @@ def processed_fastq_results(context: AssetExecutionContext, czid_workflow_result
     Asset that processes and formats the results from czid-workflows.
     Generates 4 output files:
     1. sample_taxon.csv - Main summary file with taxonomic results
+        - Includes calculated RPM values based on actual total reads
+        - Calculates z-scores based on background models
+        - Computes aggregate scores for ranking
+        - Handles species without corresponding genera with "fake genera"
+        - Flags known pathogens using the official CZ ID pathogen list (from czid.org/pathogen_list)
     2. contigs.fasta - Assembly contigs
     3. contigs_summary.csv - Contig-level summary
     4. sequencing_summary.csv - Sequencing metrics summary
+    
+    This implementation closely mirrors the Ruby implementation in czid-web's PipelineReportService
+    to ensure compatibility with downstream processing.
+    
+    Note on pathogen flagging:
+    - Pathogens are identified using the official CZ ID pathogen list from czid.org/pathogen_list
+    - The list is cached locally to reduce API calls
+    - Fallback lists are used if the API is unavailable
     """
     run_id = context.partition_key
     
@@ -97,6 +111,16 @@ def processed_fastq_results(context: AssetExecutionContext, czid_workflow_result
 def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetExecutionContext) -> str:
     """Process refined taxon counts JSON to create sample_taxon CSV"""
     try:
+        # Fetch the official pathogen list from CZ ID
+        try:
+            context.log.info(f"Fetching pathogen list from {KNOWN_PATHOGENS_SOURCE}")
+            known_pathogens = fetch_pathogen_list()
+            context.log.info(f"Fetched {len(known_pathogens)} known pathogens")
+        except Exception as e:
+            context.log.warning(f"Failed to fetch pathogen list: {str(e)}")
+            context.log.warning("Using fallback pathogen list")
+            known_pathogens = FALLBACK_PATHOGENS
+        
         with open(taxon_counts_path, 'r') as f:
             taxon_data = json.load(f)
         
@@ -106,6 +130,17 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
         if not taxon_counts:
             context.log.warning("No taxon counts found in JSON")
             return "tax_id,tax_level,genus_tax_id,name,common_name,category,is_phage,agg_score,max_z_score,nt_z_score,nt_rpm,nt_count,nt_contigs,nt_contig_r,nt_percent_identity,nt_alignment_length,nt_e_value,nt_bg_mean,nt_bg_stdev,nt_bg_mean_mass_normalized,nt_bg_stdev_mass_normalized,nr_z_score,nr_rpm,nr_count,nr_contigs,nr_contig_r,nr_percent_identity,nr_alignment_length,nr_e_value,nr_bg_mean,nr_bg_stdev,nr_bg_mean_mass_normalized,nr_bg_stdev_mass_normalized,species_tax_ids,known_pathogen\n"
+        
+        # Get pipeline metrics for total reads
+        pipeline_metrics = taxon_data.get("pipeline_output", {}).get("pipeline_run", {}).get("pipeline_metrics", {})
+        total_reads = pipeline_metrics.get("total_reads", 0)
+        
+        if total_reads == 0:
+            # Fallback - try to get from alignment_metrics if pipeline_metrics isn't available
+            alignment_metrics = taxon_data.get("pipeline_output", {}).get("pipeline_run", {}).get("alignment_metrics", {})
+            total_reads = alignment_metrics.get("total_reads", 1000000)  # Default if we can't find anything
+        
+        context.log.info(f"Using total_reads = {total_reads:,} for RPM calculations")
         
         # Create DataFrame from taxon counts
         df = pd.DataFrame(taxon_counts)
@@ -117,48 +152,109 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
         nt_df = df[df['count_type'] == 'NT'].copy()
         nr_df = df[df['count_type'] == 'NR'].copy()
         
+        # Process the data to handle species without genera
+        # This mirrors Ruby's handling of "fake genera" for species without genus
+        merged_df = handle_missing_genera(merged_df, context)
+        
         # Initialize the summary dataframe with required columns
         summary_data = []
         
+        # Gather tax_ids by level for computing aggregates later
+        species_ids = set()
+        genus_ids = set()
+        
         for _, row in merged_df.iterrows():
             tax_id = row['tax_id']
+            tax_level = row['tax_level']
+            
+            # Track ids by level for aggregation
+            if tax_level == 1:  # Species
+                species_ids.add(tax_id)
+            elif tax_level == 2:  # Genus
+                genus_ids.add(tax_id)
             
             # Get NT data for this taxon
             nt_row = nt_df[nt_df['tax_id'] == tax_id]
             nr_row = nr_df[nr_df['tax_id'] == tax_id]
             
-            # Calculate RPM (reads per million)
-            # This is a simplified calculation - in production you'd need total read count
-            total_reads = 1000000  # Placeholder - should come from pipeline metrics
+            # Get taxonomy information
+            lineage = row.get('lineage', {})
+            
+            # Extract category (superkingdom) info from lineage
+            superkingdom_taxid = lineage.get('superkingdom_taxid', 0)
+            category = 'Uncategorized'
+            if superkingdom_taxid == 2:
+                category = 'bacteria'
+            elif superkingdom_taxid == 2157:
+                category = 'archaea'
+            elif superkingdom_taxid == 2759:
+                category = 'eukaryota'
+            elif superkingdom_taxid == 10239:
+                category = 'viruses'
+            elif superkingdom_taxid == 12884:
+                category = 'viroids'
+            
+            # Determine if is phage - in Ruby implementation, this comes from a database
+            # Here we're using a simple heuristic for demonstration
+            is_phage = 'false'
+            name = row.get('name', '')
+            if 'phage' in name.lower() or (superkingdom_taxid == 10239 and 'bacterio' in name.lower()):
+                is_phage = 'true'
             
             summary_row = {
                 'tax_id': tax_id,
                 'tax_level': row['tax_level'],
                 'genus_tax_id': row.get('genus_taxid', ''),
-                'name': '',  # Would need taxonomy lookup
-                'common_name': '',  # Would need taxonomy lookup
-                'category': 'bacteria',  # Would need taxonomy lookup
-                'is_phage': 'FALSE',  # Would need taxonomy lookup
-                'agg_score': 0,  # Would need to calculate
-                'max_z_score': 0,  # Would need to calculate
+                'name': row.get('name', ''),
+                'common_name': row.get('common_name', ''),
+                'category': category,
+                'is_phage': is_phage,
+                'agg_score': 0,  # Will calculate after processing all rows
+                'max_z_score': 0,  # Will calculate after processing all rows
             }
+            
+            # Process species_tax_ids - particularly relevant for genus entries
+            species_tax_ids = []
+            if row['tax_level'] == 2:  # Genus level
+                # Find all species belonging to this genus
+                for species_row in merged_df[merged_df['tax_level'] == 1].iterrows():
+                    species_data = species_row[1]
+                    if species_data.get('genus_taxid') == tax_id:
+                        species_tax_ids.append(species_data['tax_id'])
+            
+            if species_tax_ids:
+                summary_row['species_tax_ids'] = f"[{','.join(map(str, species_tax_ids))}]"
             
             # Add NT metrics
             if not nt_row.empty:
                 nt_data = nt_row.iloc[0]
+                # Calculate z-score if background data available
+                nt_z_score = 0
+                nt_bg_mean = nt_data.get('mean', 0)
+                nt_bg_stdev = nt_data.get('stdev', 0)
+                
+                # Calculate rpm using actual total reads
+                nt_rpm = nt_data['count'] / total_reads * 1000000 if total_reads > 0 else 0
+                
+                # Calculate z-score using RPM if we have background stats
+                if nt_bg_stdev > 0 and nt_bg_mean is not None:
+                    nt_z_score = (nt_rpm - nt_bg_mean) / nt_bg_stdev
+                    # Clamp to range used in Ruby (-99 to 99)
+                    nt_z_score = max(min(nt_z_score, 99), -99)
+                
                 summary_row.update({
-                    'nt_z_score': 0,  # Would need to calculate
-                    'nt_rpm': nt_data['count'] / total_reads * 1000000,
+                    'nt_z_score': nt_z_score,
+                    'nt_rpm': nt_rpm,
                     'nt_count': nt_data['count'],
-                    'nt_contigs': 0,  # Would need contig info
-                    'nt_contig_r': 0,  # Would need contig info
+                    'nt_contigs': nt_data.get('contigs', 0),
+                    'nt_contig_r': nt_data.get('contig_r', 0),
                     'nt_percent_identity': nt_data.get('percent_identity', 0),
                     'nt_alignment_length': nt_data.get('alignment_length', 0),
                     'nt_e_value': f"10^{nt_data.get('e_value', 0)}",
-                    'nt_bg_mean': 0,
-                    'nt_bg_stdev': 0,
-                    'nt_bg_mean_mass_normalized': 0,
-                    'nt_bg_stdev_mass_normalized': 0,
+                    'nt_bg_mean': nt_bg_mean,
+                    'nt_bg_stdev': nt_bg_stdev,
+                    'nt_bg_mean_mass_normalized': nt_data.get('mean_mass_normalized', 0),
+                    'nt_bg_stdev_mass_normalized': nt_data.get('stdev_mass_normalized', 0),
                 })
             else:
                 # Fill with empty NT values
@@ -170,19 +266,33 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
             # Add NR metrics
             if not nr_row.empty:
                 nr_data = nr_row.iloc[0]
+                # Calculate z-score if background data available
+                nr_z_score = 0
+                nr_bg_mean = nr_data.get('mean', 0)
+                nr_bg_stdev = nr_data.get('stdev', 0)
+                
+                # Calculate rpm using actual total reads
+                nr_rpm = nr_data['count'] / total_reads * 1000000 if total_reads > 0 else 0
+                
+                # Calculate z-score using RPM if we have background stats
+                if nr_bg_stdev > 0 and nr_bg_mean is not None:
+                    nr_z_score = (nr_rpm - nr_bg_mean) / nr_bg_stdev
+                    # Clamp to range used in Ruby (-99 to 99)
+                    nr_z_score = max(min(nr_z_score, 99), -99)
+                
                 summary_row.update({
-                    'nr_z_score': 0,  # Would need to calculate
-                    'nr_rpm': nr_data['count'] / total_reads * 1000000,
+                    'nr_z_score': nr_z_score,
+                    'nr_rpm': nr_rpm,
                     'nr_count': nr_data['count'],
-                    'nr_contigs': 0,  # Would need contig info
-                    'nr_contig_r': 0,  # Would need contig info
+                    'nr_contigs': nr_data.get('contigs', 0),
+                    'nr_contig_r': nr_data.get('contig_r', 0),
                     'nr_percent_identity': nr_data.get('percent_identity', 0),
                     'nr_alignment_length': nr_data.get('alignment_length', 0),
                     'nr_e_value': f"10^{nr_data.get('e_value', 0)}",
-                    'nr_bg_mean': 0,
-                    'nr_bg_stdev': 0,
-                    'nr_bg_mean_mass_normalized': 0,
-                    'nr_bg_stdev_mass_normalized': 0,
+                    'nr_bg_mean': nr_bg_mean,
+                    'nr_bg_stdev': nr_bg_stdev,
+                    'nr_bg_mean_mass_normalized': nr_data.get('mean_mass_normalized', 0),
+                    'nr_bg_stdev_mass_normalized': nr_data.get('stdev_mass_normalized', 0),
                 })
             else:
                 # Fill with empty NR values
@@ -191,11 +301,18 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
                                                               'bg_mean', 'bg_stdev', 'bg_mean_mass_normalized',
                                                               'bg_stdev_mass_normalized']})
             
-            # Add final columns
-            summary_row['species_tax_ids'] = ''
-            summary_row['known_pathogen'] = 0
-            
+            # Flag known pathogens
+            if tax_id in known_pathogens:
+                summary_row['known_pathogen'] = 1
+            else:
+                summary_row['known_pathogen'] = 0
+                
+            # Add row to our collection
             summary_data.append(summary_row)
+        
+        # Now compute aggregate scores after we have all the data
+        context.log.info("Computing aggregate scores and max z-scores")
+        compute_aggregate_scores(summary_data, context)
         
         # Create final DataFrame
         summary_df = pd.DataFrame(summary_data)
@@ -412,6 +529,170 @@ def process_sequencing_summary(validate_input_path: str, fastp_json_path: str, o
     except Exception as e:
         context.log.error(f"Error processing sequencing summary: {str(e)}")
         raise
+
+
+# Constants for pathogen identification
+# We'll fetch the official list from CZ ID during processing
+# but keep this as a constant for reference
+KNOWN_PATHOGENS_SOURCE = "https://czid.org/pathogen_list"
+
+# Constants from Ruby implementation
+ZSCORE_MIN = -99
+ZSCORE_MAX = 99
+ZSCORE_WHEN_ABSENT_FROM_SAMPLE = -100
+ZSCORE_WHEN_ABSENT_FROM_BACKGROUND = 100
+
+# Base ID for fake genera, matching Ruby implementation
+FAKE_GENUS_BASE = -2000000000
+
+def compute_aggregate_scores(taxa_data: List[Dict[str, Any]], context: AssetExecutionContext) -> None:
+    """
+    Calculate aggregate scores and max z-scores for each taxon, similar to Ruby's compute_aggregate_scores
+    Modifies taxa_data in place
+    """
+    # Create lookup dictionaries for species and genus
+    species_data = {}
+    genus_data = {}
+    
+    for taxon in taxa_data:
+        tax_level = taxon.get('tax_level')
+        tax_id = taxon.get('tax_id')
+        
+        if tax_level == 1:  # Species
+            species_data[tax_id] = taxon
+        elif tax_level == 2:  # Genus
+            genus_data[tax_id] = taxon
+    
+    # Process each taxon for aggregate scores
+    for taxon in taxa_data:
+        # Get z-scores with appropriate fallbacks
+        nt_z = _get_numeric(taxon, 'nt_z_score', 0)
+        nr_z = _get_numeric(taxon, 'nr_z_score', 0)
+        
+        # Calculate max z-score from NT and NR
+        max_z = max(nt_z, nr_z)
+        
+        # For species, include genus in aggregate calculation
+        if taxon.get('tax_level') == 1:  # Species
+            genus_id = taxon.get('genus_tax_id')
+            genus = genus_data.get(genus_id, {})
+            
+            # Get genus z-scores with fallbacks (100 is default in Ruby when missing)
+            genus_nt_z = _get_numeric(genus, 'nt_z_score', 100)
+            genus_nr_z = _get_numeric(genus, 'nr_z_score', 100)
+            
+            # Update max z-score to include genus scores
+            max_z = max(max_z, genus_nt_z, genus_nr_z)
+            
+            # Calculate aggregate score following Ruby algorithm
+            # The formula multiplies species NT and NR z-scores, then takes the square root 
+            # of the product of genus NT and NR z-scores, then multiplies these together
+            agg_score = 0
+            if nt_z > 0 and nr_z > 0:
+                genus_factor = (genus_nt_z * genus_nr_z) ** 0.5
+                agg_score = (nt_z * nr_z) * genus_factor
+        else:
+            # For genus level, simpler calculation
+            agg_score = nt_z * nr_z if nt_z > 0 and nr_z > 0 else 0
+        
+        # Update taxon with calculated scores
+        taxon['max_z_score'] = max_z
+        taxon['agg_score'] = agg_score
+    
+    context.log.info(f"Computed aggregate scores for {len(taxa_data)} taxa")
+
+
+def handle_missing_genera(df: pd.DataFrame, context: AssetExecutionContext) -> pd.DataFrame:
+    """
+    Handle species without corresponding genera by creating "fake genera" entries.
+    This mirrors Ruby's ReportsHelper.add_missing_genera implementation.
+    """
+    # Make a copy to avoid modifying the input
+    result_df = df.copy()
+    
+    # Find species without genus entries
+    species_rows = result_df[result_df['tax_level'] == 1]
+    all_genera_ids = set(result_df[result_df['tax_level'] == 2]['tax_id'])
+    species_genus_ids = set(species_rows['genus_taxid'].unique())
+    
+    missing_genera = species_genus_ids - all_genera_ids
+    if not missing_genera:
+        return result_df  # No missing genera
+    
+    context.log.info(f"Found {len(missing_genera)} missing genera for species")
+    
+    # Create fake genus entries
+    fake_genera_rows = []
+    for genus_id in missing_genera:
+        if not genus_id or pd.isna(genus_id):
+            continue
+            
+        # Find first species with this genus to use as template
+        template_species = species_rows[species_rows['genus_taxid'] == genus_id].iloc[0]
+        
+        # Create fake genus entry
+        fake_genus_id = FAKE_GENUS_BASE - genus_id  # Same formula as Ruby
+        fake_genus = template_species.copy()
+        fake_genus['tax_id'] = fake_genus_id
+        fake_genus['tax_level'] = 2  # Genus level
+        fake_genus['genus_taxid'] = fake_genus_id  # Self-reference for genus
+        
+        # Modify name to indicate it's a fake container
+        species_name = template_species.get('name', f"taxon {template_species['tax_id']}")
+        fake_genus['name'] = f"Ad hoc bucket for {species_name.lower()}"
+        
+        fake_genera_rows.append(fake_genus)
+    
+    # Add fake genera to dataframe
+    if fake_genera_rows:
+        fake_genera_df = pd.DataFrame(fake_genera_rows)
+        result_df = pd.concat([result_df, fake_genera_df], ignore_index=True)
+        context.log.info(f"Added {len(fake_genera_rows)} fake genera entries")
+    
+    return result_df
+
+
+def _get_numeric(data_dict: Dict[str, Any], key: str, default_value: float = 0) -> float:
+    """Helper function to safely get numeric values from dictionaries"""
+    value = data_dict.get(key, default_value)
+    if value == '' or value is None:
+        return default_value
+    try:
+        return float(value)
+    except (ValueError, TypeError):
+        return default_value
+
+
+def flag_pathogens(taxon_counts: List[Dict[str, Any]], context: AssetExecutionContext) -> List[Dict[str, Any]]:
+    """Flag known pathogens in taxon counts based on a reference list"""
+    if not taxon_counts:
+        return taxon_counts
+    
+    # Fetch the pathogen list
+    try:
+        known_pathogens = fetch_pathogen_list()
+        context.log.info(f"Fetched {len(known_pathogens)} known pathogens from {KNOWN_PATHOGENS_SOURCE}")
+    except Exception as e:
+        context.log.warning(f"Failed to fetch pathogen list: {str(e)}")
+        context.log.warning("Using fallback pathogen list")
+        known_pathogens = FALLBACK_PATHOGENS
+    
+    context.log.info(f"Checking for known pathogens in {len(taxon_counts)} taxa")
+    flagged_count = 0
+    
+    for taxon in taxon_counts:
+        tax_id = taxon.get('tax_id')
+        if tax_id in known_pathogens:
+            taxon['known_pathogen'] = 1
+            taxon['pathogenFlags'] = ["known_pathogen"]  # For consistency with Ruby
+            flagged_count += 1
+        else:
+            taxon['known_pathogen'] = 0
+            
+    if flagged_count > 0:
+        context.log.info(f"Flagged {flagged_count} taxa as known pathogens")
+        
+    return taxon_counts
 
 
 def create_minimal_sequencing_summary(outputs: Dict[str, str], run_id: str, context: AssetExecutionContext) -> str:
