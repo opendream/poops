@@ -6,7 +6,7 @@ from dagster import ConfigurableResource, EnvVar
 class TaxonomicDataLocationResource(ConfigurableResource):
     """Resource that provides the directory path for taxonomic data from environment variables"""
 
-    path_env_var: str = "SAMPLING_MONITORING_DIR"
+    path_env_var: str = "MGS_MONITORING_DIR"
     default_path: str = "./sampling_data"
 
     def get_directory_path(self):

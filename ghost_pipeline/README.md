@@ -30,13 +30,13 @@ The output of this pipeline is a processed taxonomic classification report ready
    ```
 
    The `.env` file is required to configure environment variables:
-   - `SAMPLING_MONITORING_DIR`: Directory containing your sampling data
-   - `SAMPLING_OUTPUT_DIR`: Directory for processed output
+   - `MGS_MONITORING_DIR`: Directory containing your sampling data
+   - `MGS_OUTPUT_DIR`: Directory for processed output
    - `OPENAI_API_KEY`: OpenAI API key for pathogen classification (optional)
 
-   ### Expected Structure for `SAMPLING_MONITORING_DIR`
+   ### Expected Structure for `MGS_MONITORING_DIR`
 
-   The directory specified by `SAMPLING_MONITORING_DIR` should contain one or more subdirectories named with the pattern `SamplingYYMMDD` (e.g., `Sampling000002`). Each of these subdirectories should contain:
+   The directory specified by `MGS_MONITORING_DIR` should contain one or more subdirectories. Each of these subdirectories should contain:
    - CSV files exported from CZID, named by sample (e.g., `S2.csv`, `S2_M.csv`, etc.)
    - A `sequencing_summary_metrics.csv` file containing quality control metrics from CZID
 
@@ -61,8 +61,8 @@ The output of this pipeline is a processed taxonomic classification report ready
    In your `.env` file, you might set:
 
    ```
-   SAMPLING_MONITORING_DIR=/Users/youruser/projects/poops/samples
-   SAMPLING_OUTPUT_DIR=/Users/youruser/projects/poops/output
+   MGS_MONITORING_DIR=/Users/youruser/projects/ghost_pipeline/samples
+   MGS_OUTPUT_DIR=/Users/youruser/projects/ghost_pipeline/output
    ```
 
 4. Start Dagster:

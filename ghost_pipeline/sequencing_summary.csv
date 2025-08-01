@@ -1,2 +1,0 @@
-sample_name,total_reads,passed_filters,passed_filters_percent,overall_job_status,runtime_seconds,host_organism,notes,total_ercc_reads,subsampled_fraction,quality_control,compression_ratio
-run_20250215,1199608,762570,63.568265633440255,COMPLETE,0,Unknown,,0,1.0,0.793898,0

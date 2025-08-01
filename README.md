@@ -102,8 +102,8 @@ ghost_pipeline/
 
 The following environment variables control the pipeline's behavior:
 
-- `SAMPLING_MONITORING_DIR`: Directory to monitor for new sequencing data
-- `SAMPLING_OUTPUT_DIR`: Directory for processed outputs and reports
+- `MGS_MONITORING_DIR`: Directory to monitor for new sequencing data
+- `MGS_OUTPUT_DIR`: Directory for processed outputs and reports
 - `OPENAI_API_KEY`: Your OpenAI API key for LLM integration
 - `LLM_TESTING_MODE`: Set to 'true' to use mock LLM responses for testing
 - `CZID_WORKFLOWS_PATH`: Path to the czid-workflows repository clone (required for CZID integration)

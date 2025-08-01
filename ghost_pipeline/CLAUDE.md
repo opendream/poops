@@ -16,7 +16,7 @@ poetry install
 
 # Set up environment
 cp .env.sample .env
-# Edit .env to set SAMPLING_MONITORING_DIR and SAMPLING_OUTPUT_DIR paths
+# Edit .env to set MGS_MONITORING_DIR and MGS_OUTPUT_DIR paths
 
 # Start Dagster development server
 poetry run dagster dev
@@ -60,8 +60,8 @@ poetry run dagster asset materialize -a pathogen_classification_llm_parallel
 
 ### Resource Configuration
 
-- `TaxonomicDataLocationResource`: Provides input directory path from `SAMPLING_MONITORING_DIR`
-- `OutputDataLocationResource`: Provides output directory path from `SAMPLING_OUTPUT_DIR`
+- `TaxonomicDataLocationResource`: Provides input directory path from `MGS_MONITORING_DIR`
+- `OutputDataLocationResource`: Provides output directory path from `MGS_OUTPUT_DIR`
 - `OpenAIResource`: Configures OpenAI API client for pathogen classification
   - `model`: OpenAI model to use (default: "o3-mini")
   - `max_concurrent_requests`: Number of parallel workers (default: 5)
@@ -72,12 +72,12 @@ poetry run dagster asset materialize -a pathogen_classification_llm_parallel
 ### Directory Structure
 
 ```
-samples/                    # Input directory (SAMPLING_MONITORING_DIR)
+samples/                    # Input directory (MGS_MONITORING_DIR)
   Sampling000002/
     NC1.csv
     S2.csv
     ...
-processed_samples/          # Output directory (SAMPLING_OUTPUT_DIR)
+processed_samples/          # Output directory (MGS_OUTPUT_DIR)
   Sampling000002/
     combined_taxonomic_data.csv
     merged_taxonomic_data.csv
