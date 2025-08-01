@@ -11,31 +11,30 @@ from pydantic import BaseModel, Field
 
 # Known Pathogen Workflow Models
 class KnownPathogenAnalysis(BaseModel):
-    """Analysis result for a single known pathogen detection."""
+    """Analysis result for a single microbe presence detection."""
     
     SampleName: str = Field(description="Name of the sample being analyzed")
-    Taxon: str = Field(description="Taxonomic name of the detected pathogen")
-    ReadCount: int = Field(description="Total number of reads supporting the detection")
-    AlignmentQuality: Literal["High", "Medium", "Low"] = Field(
+    Taxon: str = Field(description="Taxonomic name of the detected microbe")
+    PresentInControls: Literal["TRUE", "FALSE"] = Field(
+        description="Whether the microbe was detected in negative controls"
+    )
+    ContaminationContext: str = Field(
+        description="Assessment of contamination potential and context"
+    )
+    SequencingEvidence: str = Field(
+        description="Summary of sequencing metrics and read support"
+    )
+    AlignmentQuality: Literal["High", "Moderate", "Low"] = Field(
         description="Quality assessment of sequence alignments"
     )
-    ContaminationCheck: str = Field(
-        description="Assessment of potential contamination sources"
+    ContextualSupport: str = Field(
+        description="Assessment of biological context and host compatibility"
     )
-    ContextualMatch: str = Field(
-        description="Evaluation of detection context against sample metadata"
-    )
-    PriorityPathogen: Literal["Yes", "No", "Unknown"] = Field(
-        description="Whether this is a priority pathogen of concern"
-    )
-    PriorityPathogenRationale: str = Field(
-        description="Explanation for priority pathogen classification"
-    )
-    FinalCall: Literal["True Positive", "False Positive", "Ambiguous"] = Field(
-        description="Final classification of the detection"
+    FinalCall: Literal["Present", "Not Detected", "Ambiguous"] = Field(
+        description="Final determination of microbe presence"
     )
     Rationale: str = Field(
-        description="Comprehensive rationale for the final classification"
+        description="Comprehensive rationale for the final determination"
     )
 
 
