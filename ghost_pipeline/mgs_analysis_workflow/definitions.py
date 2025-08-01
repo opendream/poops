@@ -1,27 +1,27 @@
 from dagster import Definitions
 
-from poops_middleware.assets import all_assets
-from poops_middleware.assets.ai_decision import ai_decision
-from poops_middleware.assets.pathogen_classification import pathogen_classification_asset
-from poops_middleware.assets.positive_detection_asset import positive_detection_asset
-from poops_middleware.assets.filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
-from poops_middleware.assets.filtered_fasta_sequences_asset import filtered_fasta_sequences_asset
-from poops_middleware.assets.report_generator import report_generator
-from poops_middleware.assets.virus_host_database import (
+from mgs_analysis_workflow.assets import all_assets
+from mgs_analysis_workflow.assets.ai_decision import ai_decision
+from mgs_analysis_workflow.assets.pathogen_classification import pathogen_classification_asset
+from mgs_analysis_workflow.assets.positive_detection_asset import positive_detection_asset
+from mgs_analysis_workflow.assets.filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
+from mgs_analysis_workflow.assets.filtered_fasta_sequences_asset import filtered_fasta_sequences_asset
+from mgs_analysis_workflow.assets.report_generator import report_generator
+from mgs_analysis_workflow.assets.virus_host_database import (
     virus_host_filtered_data,
     virus_host_lookup,
     virus_host_processed_data,
     virus_host_raw_data,
 )
-from poops_middleware.io_managers import BatchCSVIOManager, BatchFastaIOManager
-from poops_middleware.jobs import taxonomic_data_integration_job, virus_host_data_job
-from poops_middleware.resources import (
+from mgs_analysis_workflow.io_managers import BatchCSVIOManager, BatchFastaIOManager
+from mgs_analysis_workflow.jobs import taxonomic_data_integration_job, virus_host_data_job
+from mgs_analysis_workflow.resources import (
     OpenAIResource,
     OutputDataLocationResource,
     TaxonomicDataLocationResource,
     ReportConfigResource,
 )
-from poops_middleware.sensors import taxonomic_sampling_detector
+from mgs_analysis_workflow.sensors import taxonomic_sampling_detector
 
 # Combine all assets including virus-host database and pathogen classifier assets
 virus_host_assets = [

@@ -1,6 +1,6 @@
-# Dagster 101: Introduction for poops_middleware Users
+# Dagster 101: Introduction for GHOST Pipeline Users
 
-This document is intended for users who are new to Dagster and want to understand the basics before working with the `poops_middleware` project.
+This document is intended for users who are new to Dagster and want to understand the basics before working with the `ghost_pipeline` project.
 
 ## What is Dagster?
 
@@ -32,9 +32,9 @@ Sensors are used to monitor external events (like new files in a directory) and 
 
 Assets represent persistent data objects (like tables or files) that are produced and consumed by ops. Dagster can track asset lineage and freshness.
 
-## How does poops_middleware use Dagster?
+## How does the GHOST Pipeline use Dagster?
 
-- The `poops_middleware` project organizes its data processing logic using Dagster's concepts:
+- The `ghost_pipeline` project organizes its data processing logic using Dagster's concepts:
   - **Ops**: Found in the `ops/` directory, these are the core data transformation functions.
   - **Jobs**: Defined in the `jobs/` directory, jobs specify which ops to run and how.
   - **Sensors**: Located in the `sensors/` directory, sensors watch for new data or changes and trigger jobs.

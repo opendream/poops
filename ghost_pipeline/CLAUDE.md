@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is the `poops_middleware` project, a Dagster-based data pipeline that processes taxonomic classification reports from CZID (Chan Zuckerberg ID). The workflow processes Illumina sequencing data exported from CZID, combining multiple sample CSVs, merging with metadata, and filtering for high-quality species-level results.
+This is the `ghost_pipeline` project, a Dagster-based data pipeline that processes taxonomic classification reports from CZID (Chan Zuckerberg ID). The workflow processes Illumina sequencing data exported from CZID, combining multiple sample CSVs, merging with metadata, and filtering for high-quality species-level results.
 
 ## Development Commands
 
