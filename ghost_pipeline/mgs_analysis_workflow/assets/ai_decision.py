@@ -9,8 +9,9 @@ from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
 
-# Feature flag for testing - limits processing to 1 batch
+# Feature flags for testing
 TESTING_MODE = os.getenv("LLM_TESTING_MODE", "false").lower() == "true"
+SKIP_AI_DECISION = os.getenv("SKIP_AI_DECISION", "false").lower() == "true"
 
 
 @asset(
@@ -39,6 +40,23 @@ def ai_decision(
     Returns:
         DataFrame with LLM decision results
     """
+    # Check if we should skip AI decision processing
+    if SKIP_AI_DECISION:
+        context.log.info("SKIP_AI_DECISION is True - skipping AI decision processing")
+        # Return the positive detection asset as-is, with required columns for downstream processing
+        result_df = positive_detection_asset.copy()
+        if 'llm_decision' not in result_df.columns:
+            result_df['llm_decision'] = 'Skipped'
+        if 'llm_confidence' not in result_df.columns:
+            result_df['llm_confidence'] = 'Skipped'
+        if 'llm_explanation' not in result_df.columns:
+            result_df['llm_explanation'] = 'AI decision processing was skipped'
+        if 'llm_recommendations' not in result_df.columns:
+            result_df['llm_recommendations'] = 'None'
+        if 'llm_processing_time' not in result_df.columns:
+            result_df['llm_processing_time'] = 0
+        return result_df
+
     context.log.info(
         f"Starting parallel LLM decision for {len(positive_detection_asset)} positive detections"
     )
