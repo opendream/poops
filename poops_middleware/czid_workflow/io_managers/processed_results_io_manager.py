@@ -40,6 +40,9 @@ class ProcessedResultsIOManager(ConfigurableIOManager):
         for filename, content in obj.items():
             filepath = os.path.join(processed_dir, filename)
             
+            # Ensure parent directory exists
+            os.makedirs(os.path.dirname(filepath), exist_ok=True)
+            
             # Write content to file
             with open(filepath, 'w', encoding='utf-8') as f:
                 f.write(content)

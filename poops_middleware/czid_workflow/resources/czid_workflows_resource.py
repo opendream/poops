@@ -47,7 +47,7 @@ class CzidWorkflowsResource(ConfigurableResource):
         finally:
             pipe.close()
     
-    def execute_workflow(self, input_files: List[str], output_dir: str, workflow_type: str = "short-read-mngs", logger=None) -> Dict[str, str]:
+    def execute_workflow(self, input_files: List[str], output_dir: str, workflow_type: str = "short-read-mngs", logger=None) -> Dict[str, Any]:
         """
         Execute czid-workflows tool with the given parameters using miniwdl.
         
@@ -63,6 +63,24 @@ class CzidWorkflowsResource(ConfigurableResource):
         os.makedirs(output_dir, exist_ok=True)
         os.makedirs(self.working_dir, exist_ok=True)
         
+        # Extract sample name from input files
+        sample_name = None
+        if len(input_files) > 0:
+            # Try to extract sample name from the first file
+            filename = os.path.basename(input_files[0])
+            # Remove _R1, _1, .R1, etc. from filename
+            for pattern in ['_R1', '_r1', '.R1', '.r1', '_1']:
+                if pattern in filename:
+                    sample_name = filename.split(pattern)[0]
+                    break
+            
+            # If we couldn't extract, use the base filename
+            if not sample_name:
+                sample_name = os.path.splitext(filename)[0]
+                
+            if logger:
+                logger.info(f"Extracted sample name: {sample_name}")
+        
         # Validate input files (expect paired-end FASTQ files)
         if len(input_files) != 2:
             return {
@@ -71,7 +89,8 @@ class CzidWorkflowsResource(ConfigurableResource):
                 "stderr": f"Expected exactly 2 FASTQ files (R1 and R2), got {len(input_files)}: {input_files}",
                 "output_files": [],
                 "command": "",
-                "error": "Invalid input file count"
+                "error": "Invalid input file count",
+                "sample_name": sample_name
             }
         
         # Sort files to ensure R1 comes before R2
@@ -294,7 +313,8 @@ class CzidWorkflowsResource(ConfigurableResource):
                 "output_files": all_output_files,
                 "miniwdl_outputs": miniwdl_outputs,
                 "workflow_dir": workflow_dir,
-                "command": " ".join(cmd)
+                "command": " ".join(cmd),
+                "sample_name": sample_name
             }
             
         except subprocess.TimeoutExpired as e:
@@ -308,7 +328,8 @@ class CzidWorkflowsResource(ConfigurableResource):
                 "output_files": [],
                 "command": " ".join(cmd),
                 "error": f"Timeout after {self.timeout_seconds} seconds",
-                "return_code": -1
+                "return_code": -1,
+                "sample_name": sample_name
             }
         
         except subprocess.CalledProcessError as e:
@@ -323,7 +344,8 @@ class CzidWorkflowsResource(ConfigurableResource):
                 "output_files": [],
                 "command": " ".join(cmd),
                 "error": str(e),
-                "return_code": e.returncode
+                "return_code": e.returncode,
+                "sample_name": sample_name
             }
             
             return error_details
