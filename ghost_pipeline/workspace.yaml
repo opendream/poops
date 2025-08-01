@@ -1,7 +1,7 @@
 load_from:
   - python_package:
-      package_name: "poops_middleware"
-      location_name: "poops_middleware"
+      package_name: "mgs_analysis_workflow"
+      location_name: "mgs_analysis_workflow"
   - python_package:
       package_name: "czid_workflow"
       location_name: "czid_workflow"

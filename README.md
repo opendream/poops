@@ -1,8 +1,8 @@
-# POOPS: Pathogen Omics Outbreak Prevention System
+# GHOST Pipeline: Genomic Host-pathogen Omics Surveillance Technology
 
 ## Overview
 
-POOPS (Pathogen Omics Outbreak Prevention System) is a next-generation metagenomic sequencing pipeline designed to detect, classify, and report on pathogens in environmental and clinical samples. This system uses a combination of bioinformatics tools, machine learning algorithms, and large language models (LLMs) to provide comprehensive pathogen detection and analysis reports.
+GHOST Pipeline (Genomic Host-pathogen Omics Surveillance Technology) is a next-generation metagenomic sequencing pipeline designed to detect, classify, and report on pathogens in environmental and clinical samples. This system uses a combination of bioinformatics tools, machine learning algorithms, and large language models (LLMs) to provide comprehensive pathogen detection and analysis reports.
 
 The pipeline processes raw metagenomic data, identifies potential pathogens, validates their presence through robust confidence scoring, and generates detailed reports with insights and recommendations for further action.
 
@@ -24,11 +24,11 @@ The pipeline processes raw metagenomic data, identifies potential pathogens, val
 ## Repository Structure
 
 ```
-poops/
+ghost_pipeline/
 ├── docs/                    # Documentation and specifications
 │   ├── dagster-101.md       # Dagster introduction for users
 │   └── specifications/      # Detailed specifications for components
-├── poops_middleware/        # Main project code and configuration
+├── ghost_pipeline/          # Main project code and configuration
 │   ├── blast_api/           # Node.js BLAST API service
 │   ├── czid_workflow/       # CZID integration package
 │   │   ├── assets/          # Assets for FASTQ processing
@@ -36,7 +36,7 @@ poops/
 │   │   ├── jobs/            # FASTQ processing job definitions
 │   │   ├── resources/       # CZID workflow resources
 │   │   └── sensors/         # FASTQ run detection sensors
-│   ├── poops_middleware/    # Core Python package
+│   ├── mgs_analysis_workflow/    # Core Python package
 │   │   ├── assets/          # Dagster assets for each processing step
 │   │   ├── io_managers/     # Custom I/O managers for batch data
 │   │   ├── jobs/            # Dagster job definitions
@@ -71,7 +71,7 @@ poops/
 
 2. **Install Python Dependencies**:
    ```bash
-   cd poops_middleware
+   cd ghost_pipeline
    poetry install
    ```
 
@@ -93,7 +93,7 @@ poops/
 
 5. **Start BLAST API Service** (Optional):
    ```bash
-   cd poops_middleware/blast_api
+   cd ghost_pipeline/blast_api
    npm install
    docker-compose up -d
    ```
@@ -152,7 +152,7 @@ The pipeline integrates CZID workflows in the following ways:
 
 2. **Manual Processing**:
    ```bash
-   cd poops_middleware
+   cd ghost_pipeline
    poetry run dagster job execute fastq_processing_job -c '{"ops": {"czid_workflow_results": {"config": {"run_id": "your_run_id"}}}}'
    ```
 
@@ -169,7 +169,7 @@ The pipeline integrates CZID workflows in the following ways:
 
 5. **Accessing Results**:
    - Processed results are available through the `processed_results` asset
-   - These are automatically integrated with the downstream POOPS pipeline
+   - These are automatically integrated with the downstream GHOST pipeline
    
 For more detailed information on the CZID workflows, refer to the [CZID Workflows Documentation](https://github.com/chanzuckerberg/czid-workflows/blob/main/workflows/short-read-mngs/README.md).
 
@@ -179,7 +179,7 @@ For more detailed information on the CZID workflows, refer to the [CZID Workflow
 
 1. **Start Dagster Web Server**:
    ```bash
-   cd poops_middleware
+   cd ghost_pipeline
    poetry run dagster dev
    ```
 
@@ -212,7 +212,7 @@ For more detailed information on the CZID workflows, refer to the [CZID Workflow
 
 For more detailed information, refer to the documentation:
 
-- [Dagster 101: Introduction for poops_middleware Users](docs/dagster-101.md)
+- [Dagster 101: Introduction for GHOST Pipeline Users](docs/dagster-101.md)
 - [Pathogen Classification Specification](docs/specifications/pathogen_classification_asset.md)
 - [Custom Batch I/O Manager](docs/specifications/custom-batch-io-manager.md)
 - [Virus-Host Database Specification](docs/specifications/reference_database/virus-host-db-specification.md)

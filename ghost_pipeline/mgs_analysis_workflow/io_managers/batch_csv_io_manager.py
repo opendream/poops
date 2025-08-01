@@ -4,7 +4,7 @@ from typing import Union
 import pandas as pd
 from dagster import ConfigurableIOManager, InputContext, OutputContext
 
-from poops_middleware.resources import OutputDataLocationResource
+from mgs_analysis_workflow.resources import OutputDataLocationResource
 
 
 class BatchCSVIOManager(ConfigurableIOManager):

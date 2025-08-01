@@ -2,7 +2,7 @@ import os
 from typing import Dict, Union
 from dagster import ConfigurableIOManager, OutputContext, InputContext
 
-from poops_middleware.resources import OutputDataLocationResource
+from mgs_analysis_workflow.resources import OutputDataLocationResource
 
 
 class BatchFastaIOManager(ConfigurableIOManager):
