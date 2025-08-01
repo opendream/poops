@@ -2,6 +2,8 @@ import os
 import json
 import time
 import threading
+import hashlib
+from datetime import datetime, timedelta
 from dagster import ConfigurableResource, resource
 from openai import OpenAI
 from typing import Optional, Union, List, Dict, Any
@@ -68,6 +70,160 @@ class TokenBucketRateLimiter:
             time.sleep(wait_time)
             # Try again after waiting
             self.acquire(tokens)
+
+
+class LLMResponseCache:
+    """In-memory cache for LLM responses with TTL support."""
+    
+    def __init__(self, ttl_hours: int = 24):
+        """
+        Initialize response cache.
+        
+        Args:
+            ttl_hours: Time-to-live for cached responses in hours
+        """
+        self.ttl_hours = ttl_hours
+        self.cache = {}  # cache_key -> (response, timestamp)
+        self.lock = threading.Lock()
+    
+    def _generate_cache_key(self, detection_data: Dict[str, Any], is_unknown_workflow: bool) -> str:
+        """
+        Generate cache key based on pathogen characteristics.
+        
+        Args:
+            detection_data: Detection data dictionary
+            is_unknown_workflow: Whether this is unknown pathogen workflow
+            
+        Returns:
+            Cache key string
+        """
+        if is_unknown_workflow:
+            # For unknown pathogen workflow, use BLAST results for caching
+            blast_data = detection_data.get('BLAST', {})
+            cache_components = {
+                'workflow': 'unknown',
+                'species': blast_data.get('Species', ''),
+                'tax_id': blast_data.get('TaxID', ''),
+                'identity': round(blast_data.get('Identity', 0), 1),  # Round to reduce cache key variation
+                'coverage': round(blast_data.get('Coverage', 0), 1),
+                'confidence': blast_data.get('Confidence', ''),
+                # Use metrics but round to reduce variation
+                'nt_reads_range': self._categorize_read_count(detection_data.get('Metrics', {}).get('NT_Reads', 0)),
+                'nt_rpm_range': self._categorize_rpm(detection_data.get('Metrics', {}).get('NT_RPM', 0))
+            }
+        else:
+            # For known pathogen workflow, use taxonomic and metric data
+            cache_components = {
+                'workflow': 'known',
+                'taxon': detection_data.get('Taxon', ''),
+                'nt_reads_range': self._categorize_read_count(detection_data.get('NT_ReadCount', 0)),
+                'nt_rpm_range': self._categorize_rpm(detection_data.get('NT_RPM', 0)),
+                'nr_reads_range': self._categorize_read_count(detection_data.get('NR_ReadCount', 0)),
+                'nr_rpm_range': self._categorize_rpm(detection_data.get('NR_RPM', 0)),
+                'z_score_range': self._categorize_z_score(detection_data.get('Z_Score', 0)),
+                'category': detection_data.get('Category', '')
+            }
+        
+        # Create deterministic hash from cache components
+        cache_string = json.dumps(cache_components, sort_keys=True)
+        return hashlib.md5(cache_string.encode()).hexdigest()
+    
+    def _categorize_read_count(self, count: int) -> str:
+        """Categorize read count into ranges to reduce cache key variation."""
+        if count < 10:
+            return 'very_low'
+        elif count < 50:
+            return 'low'
+        elif count < 200:
+            return 'medium'
+        elif count < 1000:
+            return 'high'
+        else:
+            return 'very_high'
+    
+    def _categorize_rpm(self, rpm: float) -> str:
+        """Categorize RPM into ranges to reduce cache key variation."""
+        if rpm < 1:
+            return 'very_low'
+        elif rpm < 10:
+            return 'low'
+        elif rpm < 100:
+            return 'medium'
+        elif rpm < 1000:
+            return 'high'
+        else:
+            return 'very_high'
+    
+    def _categorize_z_score(self, z_score: float) -> str:
+        """Categorize Z-score into ranges."""
+        if z_score < 2:
+            return 'low'
+        elif z_score < 5:
+            return 'medium'
+        elif z_score < 10:
+            return 'high'
+        else:
+            return 'very_high'
+    
+    def get(self, detection_data: Dict[str, Any], is_unknown_workflow: bool) -> Optional[Dict]:
+        """
+        Get cached response if available and not expired.
+        
+        Args:
+            detection_data: Detection data dictionary
+            is_unknown_workflow: Whether this is unknown pathogen workflow
+            
+        Returns:
+            Cached response or None if not found/expired
+        """
+        cache_key = self._generate_cache_key(detection_data, is_unknown_workflow)
+        
+        with self.lock:
+            if cache_key in self.cache:
+                response, timestamp = self.cache[cache_key]
+                
+                # Check if cache entry is still valid
+                if datetime.now() - timestamp < timedelta(hours=self.ttl_hours):
+                    return response.copy()  # Return copy to avoid mutations
+                else:
+                    # Remove expired entry
+                    del self.cache[cache_key]
+        
+        return None
+    
+    def set(self, detection_data: Dict[str, Any], is_unknown_workflow: bool, response: Dict):
+        """
+        Cache response for the given detection data.
+        
+        Args:
+            detection_data: Detection data dictionary
+            is_unknown_workflow: Whether this is unknown pathogen workflow
+            response: Response to cache
+        """
+        cache_key = self._generate_cache_key(detection_data, is_unknown_workflow)
+        
+        with self.lock:
+            self.cache[cache_key] = (response.copy(), datetime.now())
+    
+    def clear_expired(self):
+        """Remove all expired cache entries."""
+        with self.lock:
+            current_time = datetime.now()
+            expired_keys = [
+                key for key, (_, timestamp) in self.cache.items()
+                if current_time - timestamp >= timedelta(hours=self.ttl_hours)
+            ]
+            for key in expired_keys:
+                del self.cache[key]
+    
+    def get_stats(self) -> Dict[str, int]:
+        """Get cache statistics."""
+        with self.lock:
+            return {
+                'total_entries': len(self.cache),
+                'known_workflow_entries': sum(1 for key in self.cache.keys() if 'known' in key),
+                'unknown_workflow_entries': sum(1 for key in self.cache.keys() if 'unknown' in key)
+            }
 from ..models.llm_response_models import (
     KnownPathogenAnalysis,
     KnownPathogenBatchResponse,
@@ -95,6 +251,10 @@ class OpenAIResource(ConfigurableResource):
     requests_per_minute: int = 30  # Conservative rate limit for o3-mini
     enable_parallel_unknown: bool = True
     
+    # Phase 4: Response caching configuration
+    enable_caching: bool = True
+    cache_ttl_hours: int = 24  # Cache responses for 24 hours
+    
     def __post_init__(self):
         """Initialize token encoding for dynamic batching and rate limiter."""
         super().__post_init__()
@@ -109,6 +269,12 @@ class OpenAIResource(ConfigurableResource):
             
         # Phase 3: Initialize rate limiter
         self._rate_limiter = TokenBucketRateLimiter(self.requests_per_minute)
+        
+        # Phase 4: Initialize response cache
+        if self.enable_caching:
+            self._response_cache = LLMResponseCache(self.cache_ttl_hours)
+        else:
+            self._response_cache = None
 
     def create_client(self) -> OpenAI:
         """Create OpenAI client with configuration."""
@@ -121,10 +287,30 @@ class OpenAIResource(ConfigurableResource):
     def get_rate_limiter(self) -> TokenBucketRateLimiter:
         """Get the rate limiter instance."""
         return self._rate_limiter
+    
+    def get_cache_stats(self) -> Dict[str, Any]:
+        """Get cache statistics."""
+        if self._response_cache:
+            stats = self._response_cache.get_stats()
+            stats['caching_enabled'] = True
+            stats['ttl_hours'] = self.cache_ttl_hours
+            return stats
+        else:
+            return {'caching_enabled': False}
+    
+    def clear_cache(self):
+        """Clear the response cache."""
+        if self._response_cache:
+            self._response_cache.cache.clear()
+    
+    def clear_expired_cache(self):
+        """Clear expired cache entries."""
+        if self._response_cache:
+            self._response_cache.clear_expired()
 
     def analyze_pathogen(self, system_prompt: str, detection_data: dict) -> dict:
         """
-        Analyze a pathogen detection using OpenAI Responses API with structured output.
+        Analyze a pathogen detection using OpenAI Responses API with structured output and caching.
 
         Args:
             system_prompt: The system prompt containing analysis instructions
@@ -133,6 +319,14 @@ class OpenAIResource(ConfigurableResource):
         Returns:
             Dictionary with classification results
         """
+        # Phase 4: Check cache first
+        is_unknown_workflow = 'BLAST' in detection_data
+        
+        if self._response_cache:
+            cached_response = self._response_cache.get(detection_data, is_unknown_workflow)
+            if cached_response:
+                return cached_response
+        
         client = self.create_client()
 
         # Format the input message with detection data
@@ -173,7 +367,13 @@ Please provide your analysis in the JSON format specified in the prompt."""
                 response_model=response_model
             )
 
-            return response.parsed.model_dump()
+            result = response.parsed.model_dump()
+            
+            # Phase 4: Cache the result
+            if self._response_cache:
+                self._response_cache.set(detection_data, is_unknown_workflow, result)
+            
+            return result
             
         except Exception as e:
             # Fall back to unstructured responses if structured parsing fails
@@ -187,7 +387,13 @@ Please provide your analysis in the JSON format specified in the prompt."""
             )
 
             import json
-            return json.loads(response.output_text)
+            result = json.loads(response.output_text)
+            
+            # Phase 4: Cache the result
+            if self._response_cache:
+                self._response_cache.set(detection_data, is_unknown_workflow, result)
+            
+            return result
 
     def analyze_pathogen_batch(self, system_prompt: str, detection_batch: list, context=None) -> list:
         """
@@ -627,7 +833,9 @@ Sample: {detection.get('SampleMetadata', {}).get('SampleName', '')}
     "token_buffer_percent": float,
     "enable_dynamic_batching": bool,
     "requests_per_minute": int,
-    "enable_parallel_unknown": bool
+    "enable_parallel_unknown": bool,
+    "enable_caching": bool,
+    "cache_ttl_hours": int
 })
 def openai_resource(context):
     """Legacy resource definition for backward compatibility."""
@@ -638,5 +846,7 @@ def openai_resource(context):
         token_buffer_percent=context.resource_config.get("token_buffer_percent", 0.15),
         enable_dynamic_batching=context.resource_config.get("enable_dynamic_batching", True),
         requests_per_minute=context.resource_config.get("requests_per_minute", 30),
-        enable_parallel_unknown=context.resource_config.get("enable_parallel_unknown", True)
+        enable_parallel_unknown=context.resource_config.get("enable_parallel_unknown", True),
+        enable_caching=context.resource_config.get("enable_caching", True),
+        cache_ttl_hours=context.resource_config.get("cache_ttl_hours", 24)
     )
