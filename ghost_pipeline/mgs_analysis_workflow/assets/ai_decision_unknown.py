@@ -3,6 +3,7 @@ import random
 import re
 import time
 from typing import Any, Dict, List
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pandas as pd
 from dagster import AssetExecutionContext, asset
@@ -137,21 +138,45 @@ def ai_decision_unknown(
     for info in batch_info:
         context.log.info(f"  {info}")
 
-    # Process batches sequentially to avoid rate limits
+    # Phase 3: Use parallel processing with rate limiting for unknown pathogen workflow
     all_results = []
 
-    # Always use sequential processing for unknown pathogen workflow to manage rate limits
-    context.log.info(f"Processing {len(batches)} batches sequentially to avoid rate limits")
-    for i, batch in enumerate(batches):
-        context.log.info(f"Processing batch {i+1}/{len(batches)}")
-        try:
-            batch_results = process_unknown_pathogen_batch_sync(context, batch, system_prompt, i+1)
-            all_results.extend(batch_results)
-            context.log.info(f"Completed batch {i+1}/{len(batches)} successfully")
-        except Exception as e:
-            context.log.error(f"Error processing batch {i+1}: {str(e)}")
-            # Continue with next batch instead of failing completely
-            continue
+    # Check if parallel processing is enabled
+    if openai_client.enable_parallel_unknown and max_concurrent > 1:
+        context.log.info(f"Processing {len(batches)} batches in parallel with rate limiting (max_concurrent: {max_concurrent})")
+        
+        # Process batches in parallel with ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
+            # Submit all batch processing tasks
+            futures = {
+                executor.submit(process_unknown_pathogen_batch_with_rate_limiting, context, batch, system_prompt, i+1, openai_client): i
+                for i, batch in enumerate(batches)
+            }
+            
+            # Collect results as they complete
+            for future in as_completed(futures):
+                batch_idx = futures[future]
+                try:
+                    batch_results = future.result()
+                    all_results.extend(batch_results)
+                    context.log.info(f"Completed batch {batch_idx+1}/{len(batches)} in parallel")
+                except Exception as e:
+                    context.log.error(f"Error processing batch {batch_idx+1} in parallel: {str(e)}")
+                    # Continue with other batches
+                    continue
+    else:
+        # Fall back to sequential processing
+        context.log.info(f"Processing {len(batches)} batches sequentially (parallel processing disabled)")
+        for i, batch in enumerate(batches):
+            context.log.info(f"Processing batch {i+1}/{len(batches)}")
+            try:
+                batch_results = process_unknown_pathogen_batch_sync(context, batch, system_prompt, i+1)
+                all_results.extend(batch_results)
+                context.log.info(f"Completed batch {i+1}/{len(batches)} successfully")
+            except Exception as e:
+                context.log.error(f"Error processing batch {i+1}: {str(e)}")
+                # Continue with next batch instead of failing completely
+                continue
 
     # Create results dataframe
     results_df = pd.DataFrame(all_results)
@@ -582,3 +607,239 @@ def filter_blast_by_max_bit_score(
         context.log.info(f"Filtering efficiency: {filtered_out/initial_count*100:.1f}% reduction")
 
     return result_df
+
+
+def process_unknown_pathogen_batch_with_rate_limiting(
+    context: AssetExecutionContext,
+    batch: pd.DataFrame,
+    system_prompt: str,
+    batch_num: int,
+    openai_client
+) -> List[Dict[str, Any]]:
+    """
+    Process a single batch of unknown pathogen detections through the LLM with rate limiting.
+    
+    This function is designed for parallel execution and uses the OpenAI resource's
+    rate limiter to prevent API rate limit violations.
+    
+    Args:
+        context: Dagster asset execution context
+        batch: DataFrame containing batch of detections
+        system_prompt: System prompt for the LLM
+        batch_num: Batch number for logging
+        openai_client: OpenAI resource instance with rate limiter
+        
+    Returns:
+        List of analysis results
+    """
+    results = []
+
+    # Prepare batch data for the unknown pathogen prompt - same format as sync version
+    batch_data = []
+    for idx, row in batch.iterrows():
+        # Check if we have query/subject positions
+        has_positions = all(col in row.index for col in ['q_start', 'q_end', 's_start', 's_end'])
+
+        # Structure to match OpenAI resource expectations while including all BLAST details
+        detection_data = {
+            "Sample": row["sample_name"],
+            "Contig": row["contig_name"],
+            "BLAST": {
+                "Species": row["scientific_name"],
+                "TaxID": row["tax_id"],
+                "Identity": row["identity_percent"],
+                "AlignmentLength": row["alignment_length"],
+                "Coverage": round(row["query_coverage"] * 100, 1),
+                "EValue": row["e_value"],
+                "BitScore": row["bit_score"],
+                "Confidence": row["confidence_level"]
+            },
+            "Metrics": {
+                "NT_Reads": row.get("nt_count", 0),
+                "NT_RPM": row.get("nt_rpm", 0),
+                "NT_Contigs": row.get("nt_contigs", 0),
+                "NR_Reads": row.get("nr_count", 0),
+                "NR_RPM": row.get("nr_rpm", 0),
+                "Z_Score": row.get("nt_z_score", 0)
+            },
+            "Context": {
+                "WaterControl": row.get("water_control", "N/A"),
+                "Host": row.get("host_organism", "N/A"),
+                "Location": row.get("collection_location", "N/A"),
+                "SampleType": row.get("sample_type", "N/A")
+            },
+            # Additional BLAST details that may be needed
+            "BLASTDetails": {
+                "OriginalTaxID": row["original_tax_id"],
+                "SubjectDescription": row.get("subject_description", ""),
+                "Database": row.get("blast_database", "nt_viruses")
+            }
+        }
+
+        # Add position data if available
+        if has_positions:
+            detection_data["BLAST"]["QueryStart"] = row["q_start"]
+            detection_data["BLAST"]["QueryEnd"] = row["q_end"]
+            detection_data["BLAST"]["SubjectStart"] = row["s_start"]
+            detection_data["BLAST"]["SubjectEnd"] = row["s_end"]
+
+        # Add mismatches and gaps if available
+        if "mismatches" in row.index:
+            detection_data["BLAST"]["Mismatches"] = row["mismatches"]
+        if "gap_opens" in row.index:
+            detection_data["BLAST"]["GapOpens"] = row["gap_opens"]
+
+        batch_data.append(detection_data)
+
+    try:
+        context.log.info(f"Processing unknown pathogen batch {batch_num} with {len(batch_data)} detections (parallel)")
+
+        # Phase 3: Use batch analysis with built-in rate limiting
+        # The OpenAI resource now handles rate limiting internally
+        analyses = openai_client.analyze_pathogen_batch(system_prompt, batch_data, context)
+
+        # Debug: Log what we're getting from OpenAI
+        context.log.info(f"[DBG] Processing {len(analyses)} analyses from OpenAI (parallel batch {batch_num})")
+        if analyses and len(analyses) > 0:
+            context.log.info(f"[DBG] First analysis type: {type(analyses[0])}")
+            if isinstance(analyses[0], dict):
+                context.log.info(f"[DBG] First analysis keys: {list(analyses[0].keys())}")
+
+        # Process each analysis result - same logic as sync version
+        for i, analysis in enumerate(analyses):
+            if i >= len(batch):  # Safety check
+                break
+
+            row = batch.iloc[i]
+
+            # Handle cases where analysis might be a string or have unexpected format
+            if not isinstance(analysis, dict):
+                context.log.warning(f"Analysis {i} is not a dictionary: {type(analysis)} (batch {batch_num})")
+                # Create error result
+                result = {
+                    "sample_name": row["sample_name"],
+                    "contig_name": row["contig_name"],
+                    "original_tax_id": row["original_tax_id"],
+                    "blast_tax_id": row["tax_id"],
+                    "blast_species": row["scientific_name"],
+                    "blast_confidence": row["confidence_level"],
+                    "blast_identity": row["identity_percent"],
+                    "blast_coverage": row["query_coverage"],
+                    "blast_evalue": row["e_value"],
+                    "blast_bit_score": row["bit_score"],
+                    "nt_count": row.get("nt_count", 0),
+                    "nt_rpm": row.get("nt_rpm", 0),
+                    "nt_z_score": row.get("nt_z_score", 0),
+                    "nr_count": row.get("nr_count", 0),
+                    "nr_rpm": row.get("nr_rpm", 0),
+                    "detection_call": "Error",
+                    "confidence_level": "Unknown",
+                    "priority_level": "Unknown",
+                    "comprehensive_rationale": f"Invalid analysis format: {str(analysis)[:100]}",
+                    "species_identification": row["scientific_name"],
+                    "identification_confidence": "Unknown",
+                    "contamination_risk": "Unknown",
+                    "biological_plausibility": "Unknown",
+                    "contextual_match": "Unknown",
+                    "pathogen_significance": "Unknown",
+                    "zoonotic_potential": "Unknown",
+                    "bsl_level": "Unknown",
+                    "batch_num": batch_num,
+                    "analysis_type": "unknown_pathogen_blast_parallel",
+                    "water_control": row.get("water_control", "Unknown"),
+                    "host_organism": row.get("host_organism", "Unknown"),
+                    "collection_location": row.get("collection_location", "Unknown"),
+                    "sample_type": row.get("sample_type", "Unknown")
+                }
+                results.append(result)
+                continue
+
+            # Extract result from unknown pathogen analysis - same logic as sync version
+            result = {
+                "sample_name": row["sample_name"],
+                "contig_name": row["contig_name"],
+                "original_tax_id": row["original_tax_id"],
+                "blast_tax_id": row["tax_id"],
+                "blast_species": row["scientific_name"],
+                "blast_confidence": row["confidence_level"],
+                "blast_identity": row["identity_percent"],
+                "blast_coverage": row["query_coverage"],
+                "blast_evalue": row["e_value"],
+                "blast_bit_score": row["bit_score"],
+
+                # Unknown pathogen metrics
+                "nt_count": row.get("nt_count", 0),
+                "nt_rpm": row.get("nt_rpm", 0),
+                "nt_z_score": row.get("nt_z_score", 0),
+                "nr_count": row.get("nr_count", 0),
+                "nr_rpm": row.get("nr_rpm", 0),
+
+                # AI Decision Results from FinalClassification
+                "detection_call": analysis.get("FinalClassification", {}).get("DetectionCall", "Unknown"),
+                "confidence_level": analysis.get("FinalClassification", {}).get("ConfidenceLevel", "Unknown"),
+                "priority_level": analysis.get("FinalClassification", {}).get("PriorityLevel", "Unknown"),
+                "comprehensive_rationale": analysis.get("FinalClassification", {}).get("ComprehensiveRationale", ""),
+
+                # Detailed assessment from various sections
+                "species_identification": analysis.get("TaxonSummary", {}).get("FinalTaxonID", row["scientific_name"]),
+                "identification_confidence": analysis.get("TaxonSummary", {}).get("IdentificationConfidence", "Unknown"),
+                "contamination_risk": analysis.get("DetectionAssessment", {}).get("ContaminationRisk", "Unknown"),
+                "biological_plausibility": analysis.get("DetectionAssessment", {}).get("BiologicalPlausibility", "High") if "High" in str(analysis.get("DetectionAssessment", {}).get("BiologicalPlausibility", "")) else "Unknown",
+                "contextual_match": "High" if analysis.get("DetectionAssessment", {}).get("ContextualMatch", "") else "Unknown",
+                "pathogen_significance": analysis.get("PathogenSignificance", {}).get("PublicHealthConcern", "Unknown"),
+                "zoonotic_potential": analysis.get("PathogenSignificance", {}).get("ZoonoticPotential", "Unknown"),
+                "bsl_level": analysis.get("PathogenSignificance", {}).get("BSLLevel", "Unknown"),
+
+                # Metadata
+                "batch_num": batch_num,
+                "analysis_type": "unknown_pathogen_blast_parallel",
+                "water_control": row.get("water_control", "Unknown"),
+                "host_organism": row.get("host_organism", "Unknown"),
+                "collection_location": row.get("collection_location", "Unknown"),
+                "sample_type": row.get("sample_type", "Unknown")
+            }
+            results.append(result)
+
+        context.log.info(f"Successfully processed unknown pathogen batch {batch_num} with {len(results)} results (parallel)")
+
+    except Exception as e:
+        context.log.error(f"Error processing unknown pathogen batch {batch_num} (parallel): {str(e)}")
+        # For each row in the batch, add a fallback result with error indication
+        for _, row in batch.iterrows():
+            results.append({
+                "sample_name": row["sample_name"],
+                "contig_name": row["contig_name"],
+                "original_tax_id": row["original_tax_id"],
+                "blast_tax_id": row["tax_id"],
+                "blast_species": row["scientific_name"],
+                "blast_confidence": row["confidence_level"],
+                "blast_identity": row["identity_percent"],
+                "blast_coverage": row["query_coverage"],
+                "blast_evalue": row["e_value"],
+                "blast_bit_score": row["bit_score"],
+                "nt_count": row.get("nt_count", 0),
+                "nt_rpm": row.get("nt_rpm", 0),
+                "nt_z_score": row.get("nt_z_score", 0),
+                "nr_count": row.get("nr_count", 0),
+                "nr_rpm": row.get("nr_rpm", 0),
+                "detection_call": "Error",
+                "confidence_level": "Unknown",
+                "priority_level": "Unknown",
+                "comprehensive_rationale": f"Error during parallel processing: {str(e)}",
+                "species_identification": row["scientific_name"],
+                "identification_confidence": "Unknown",
+                "contamination_risk": "Unknown",
+                "biological_plausibility": "Unknown",
+                "contextual_match": "Unknown",
+                "pathogen_significance": "Unknown",
+                "zoonotic_potential": "Unknown",
+                "bsl_level": "Unknown",
+                "batch_num": batch_num,
+                "analysis_type": "unknown_pathogen_blast_parallel",
+                "water_control": row.get("water_control", "Unknown"),
+                "host_organism": row.get("host_organism", "Unknown"),
+                "collection_location": row.get("collection_location", "Unknown"),
+                "sample_type": row.get("sample_type", "Unknown")
+            })
+
+    return results

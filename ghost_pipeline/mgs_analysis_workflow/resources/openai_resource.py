@@ -1,5 +1,7 @@
 import os
 import json
+import time
+import threading
 from dagster import ConfigurableResource, resource
 from openai import OpenAI
 from typing import Optional, Union, List, Dict, Any
@@ -9,6 +11,63 @@ try:
     TIKTOKEN_AVAILABLE = True
 except ImportError:
     TIKTOKEN_AVAILABLE = False
+
+
+class TokenBucketRateLimiter:
+    """Token bucket rate limiter for controlling API request rates."""
+    
+    def __init__(self, requests_per_minute: int):
+        """
+        Initialize rate limiter.
+        
+        Args:
+            requests_per_minute: Maximum requests allowed per minute
+        """
+        self.requests_per_minute = requests_per_minute
+        self.tokens = requests_per_minute  # Start with full bucket
+        self.max_tokens = requests_per_minute
+        self.refill_rate = requests_per_minute / 60.0  # tokens per second
+        self.last_refill = time.time()
+        self.lock = threading.Lock()
+    
+    def acquire(self, tokens: int = 1) -> float:
+        """
+        Acquire tokens from the bucket.
+        
+        Args:
+            tokens: Number of tokens to acquire
+            
+        Returns:
+            Time to wait before the request can proceed (0 if immediate)
+        """
+        with self.lock:
+            now = time.time()
+            # Refill tokens based on elapsed time
+            elapsed = now - self.last_refill
+            self.tokens = min(self.max_tokens, self.tokens + elapsed * self.refill_rate)
+            self.last_refill = now
+            
+            if self.tokens >= tokens:
+                self.tokens -= tokens
+                return 0.0  # No wait needed
+            else:
+                # Calculate wait time needed
+                tokens_needed = tokens - self.tokens
+                wait_time = tokens_needed / self.refill_rate
+                return wait_time
+    
+    def wait_and_acquire(self, tokens: int = 1):
+        """
+        Wait if necessary and then acquire tokens.
+        
+        Args:
+            tokens: Number of tokens to acquire
+        """
+        wait_time = self.acquire(tokens)
+        if wait_time > 0:
+            time.sleep(wait_time)
+            # Try again after waiting
+            self.acquire(tokens)
 from ..models.llm_response_models import (
     KnownPathogenAnalysis,
     KnownPathogenBatchResponse,
@@ -32,8 +91,12 @@ class OpenAIResource(ConfigurableResource):
     token_buffer_percent: float = 0.15  # 15% buffer for response tokens
     enable_dynamic_batching: bool = True
     
+    # Phase 3: Rate limiting configuration
+    requests_per_minute: int = 30  # Conservative rate limit for o3-mini
+    enable_parallel_unknown: bool = True
+    
     def __post_init__(self):
-        """Initialize token encoding for dynamic batching."""
+        """Initialize token encoding for dynamic batching and rate limiter."""
         super().__post_init__()
         if self.enable_dynamic_batching and TIKTOKEN_AVAILABLE:
             try:
@@ -43,6 +106,9 @@ class OpenAIResource(ConfigurableResource):
                 self._tokenizer = tiktoken.get_encoding("cl100k_base")
         else:
             self._tokenizer = None
+            
+        # Phase 3: Initialize rate limiter
+        self._rate_limiter = TokenBucketRateLimiter(self.requests_per_minute)
 
     def create_client(self) -> OpenAI:
         """Create OpenAI client with configuration."""
@@ -51,6 +117,10 @@ class OpenAIResource(ConfigurableResource):
             raise ValueError("OpenAI API key must be provided via config or OPENAI_API_KEY environment variable")
 
         return OpenAI(api_key=api_key)
+    
+    def get_rate_limiter(self) -> TokenBucketRateLimiter:
+        """Get the rate limiter instance."""
+        return self._rate_limiter
 
     def analyze_pathogen(self, system_prompt: str, detection_data: dict) -> dict:
         """
@@ -107,6 +177,9 @@ Please provide your analysis in the JSON format specified in the prompt."""
             
         except Exception as e:
             # Fall back to unstructured responses if structured parsing fails
+            # Phase 3: Apply rate limiting for fallback call too
+            self._rate_limiter.wait_and_acquire()
+            
             response = client.responses.create(
                 model=self.model,
                 instructions=system_prompt,
@@ -171,6 +244,9 @@ Please provide your analysis as a JSON array where each element corresponds to t
 
         # Try using structured output first, fall back to unstructured if needed
         try:
+            # Phase 3: Apply rate limiting before API call
+            self._rate_limiter.wait_and_acquire()
+            
             # Use appropriate response model based on batch size
             if len(detection_batch) == 1:
                 response_model = KnownPathogenAnalysis
@@ -192,6 +268,9 @@ Please provide your analysis as a JSON array where each element corresponds to t
                 
         except Exception as e:
             # Fall back to unstructured responses if structured parsing fails
+            # Phase 3: Apply rate limiting for fallback call too
+            self._rate_limiter.wait_and_acquire()
+            
             response = client.responses.create(
                 model=self.model,
                 instructions=system_prompt,
@@ -281,6 +360,9 @@ Please provide your analysis as a JSON array where each element corresponds to t
 
         # Try using structured output first, fall back to unstructured if needed
         try:
+            # Phase 3: Apply rate limiting before API call
+            self._rate_limiter.wait_and_acquire()
+            
             # Use appropriate response model based on batch size
             if len(detection_batch) == 1:
                 response_model = UnknownPathogenAnalysis
@@ -306,6 +388,9 @@ Please provide your analysis as a JSON array where each element corresponds to t
             
             # If structured parsing fails, try unstructured fallback
             try:
+                # Phase 3: Apply rate limiting for fallback call too
+                self._rate_limiter.wait_and_acquire()
+                
                 response = client.responses.create(
                     model=self.model,
                     instructions=system_prompt,
@@ -540,7 +625,9 @@ Sample: {detection.get('SampleMetadata', {}).get('SampleName', '')}
     "model": str,
     "max_tokens_per_batch": int,
     "token_buffer_percent": float,
-    "enable_dynamic_batching": bool
+    "enable_dynamic_batching": bool,
+    "requests_per_minute": int,
+    "enable_parallel_unknown": bool
 })
 def openai_resource(context):
     """Legacy resource definition for backward compatibility."""
@@ -549,5 +636,7 @@ def openai_resource(context):
         model=context.resource_config.get("model", "o3-mini"),
         max_tokens_per_batch=context.resource_config.get("max_tokens_per_batch", 120000),
         token_buffer_percent=context.resource_config.get("token_buffer_percent", 0.15),
-        enable_dynamic_batching=context.resource_config.get("enable_dynamic_batching", True)
+        enable_dynamic_batching=context.resource_config.get("enable_dynamic_batching", True),
+        requests_per_minute=context.resource_config.get("requests_per_minute", 30),
+        enable_parallel_unknown=context.resource_config.get("enable_parallel_unknown", True)
     )
