@@ -1,7 +1,15 @@
 import os
 from dagster import ConfigurableResource, resource
 from openai import OpenAI
-from typing import Optional
+from typing import Optional, Union
+from ..models.llm_response_models import (
+    KnownPathogenAnalysis,
+    KnownPathogenBatchResponse,
+    UnknownPathogenAnalysis,
+    UnknownPathogenBatchResponse,
+    SingleDetectionResponse,
+    BatchResponse
+)
 
 
 class OpenAIResource(ConfigurableResource):
@@ -22,7 +30,7 @@ class OpenAIResource(ConfigurableResource):
 
     def analyze_pathogen(self, system_prompt: str, detection_data: dict) -> dict:
         """
-        Analyze a pathogen detection using OpenAI Responses API.
+        Analyze a pathogen detection using OpenAI Responses API with structured output.
 
         Args:
             system_prompt: The system prompt containing analysis instructions
@@ -56,14 +64,33 @@ Note: Coverage statistics, negative control presence, and virulence genes are no
 
 Please provide your analysis in the JSON format specified in the prompt."""
 
-        response = client.responses.create(
-            model=self.model,
-            instructions=system_prompt,
-            input=input_message
-        )
+        # Try using structured output first, fall back to unstructured if needed
+        try:
+            # Determine if this is an unknown pathogen workflow based on detection data
+            if 'BLAST' in detection_data:
+                response_model = UnknownPathogenAnalysis
+            else:
+                response_model = KnownPathogenAnalysis
 
-        import json
-        return json.loads(response.output_text)
+            response = client.beta.responses.parse(
+                model=self.model,
+                instructions=system_prompt,
+                input=input_message,
+                response_model=response_model
+            )
+
+            return response.parsed.model_dump()
+            
+        except Exception as e:
+            # Fall back to unstructured responses if structured parsing fails
+            response = client.responses.create(
+                model=self.model,
+                instructions=system_prompt,
+                input=input_message
+            )
+
+            import json
+            return json.loads(response.output_text)
 
     def analyze_pathogen_batch(self, system_prompt: str, detection_batch: list, context=None) -> list:
         """
@@ -85,7 +112,7 @@ Please provide your analysis in the JSON format specified in the prompt."""
             return self._analyze_known_pathogen_batch(client, system_prompt, detection_batch)
 
     def _analyze_known_pathogen_batch(self, client, system_prompt: str, detection_batch: list) -> list:
-        """Analyze known pathogen detections."""
+        """Analyze known pathogen detections with structured output."""
         # Format the input message with all detections
         input_message = f"Please analyze the following {len(detection_batch)} viral detections:\n\n"
 
@@ -113,29 +140,52 @@ Sample Metadata:
 
 Please provide your analysis as a JSON array where each element corresponds to the detection number above, following the format specified in the prompt."""
 
-        response = client.responses.create(
-            model=self.model,
-            instructions=system_prompt,
-            input=input_message
-        )
+        # Try using structured output first, fall back to unstructured if needed
+        try:
+            # Use appropriate response model based on batch size
+            if len(detection_batch) == 1:
+                response_model = KnownPathogenAnalysis
+            else:
+                response_model = KnownPathogenBatchResponse
 
-        import json
-        result = json.loads(response.output_text)
+            response = client.beta.responses.parse(
+                model=self.model,
+                instructions=system_prompt,
+                input=input_message,
+                response_model=response_model
+            )
 
-        # Handle both array and object with 'detections' key
-        if isinstance(result, list):
-            return result
-        elif isinstance(result, dict) and 'detections' in result:
-            return result['detections']
-        else:
-            # Fallback: try to extract array from any key
-            for key, value in result.items():
-                if isinstance(value, list):
-                    return value
-            return [result]  # Single result wrapped in array
+            # Handle both single and batch responses
+            if len(detection_batch) == 1:
+                return [response.parsed.model_dump()]
+            else:
+                return [detection.model_dump() for detection in response.parsed.detections]
+                
+        except Exception as e:
+            # Fall back to unstructured responses if structured parsing fails
+            response = client.responses.create(
+                model=self.model,
+                instructions=system_prompt,
+                input=input_message
+            )
+
+            import json
+            result = json.loads(response.output_text)
+
+            # Handle both array and object with 'detections' key
+            if isinstance(result, list):
+                return result
+            elif isinstance(result, dict) and 'detections' in result:
+                return result['detections']
+            else:
+                # Fallback: try to extract array from any key
+                for key, value in result.items():
+                    if isinstance(value, list):
+                        return value
+                return [result]  # Single result wrapped in array
 
     def _analyze_unknown_pathogen_batch(self, client, system_prompt: str, detection_batch: list, context=None) -> list:
-        """Analyze unknown pathogen detections with detailed format for unknown pathogen prompt."""
+        """Analyze unknown pathogen detections with structured output."""
         # Detailed format for unknown pathogen workflow as specified in the prompt
         user_message = f"Please analyze the following {len(detection_batch)} BLAST-identified unknown pathogen detections:\n\n"
 
@@ -200,86 +250,112 @@ Please provide your analysis as a JSON array where each element corresponds to t
         user_message += json.dumps(detections_json, indent=2)
         user_message += "\n\nPlease provide your analysis following the structured format specified in the prompt. If analyzing multiple detections, return a JSON object with a 'detections' key containing an array of analysis objects, one per detection."
 
+        # Try using structured output first, fall back to unstructured if needed
         try:
-            response = client.responses.create(
+            # Use appropriate response model based on batch size
+            if len(detection_batch) == 1:
+                response_model = UnknownPathogenAnalysis
+            else:
+                response_model = UnknownPathogenBatchResponse
+
+            response = client.beta.responses.parse(
                 model=self.model,
                 instructions=system_prompt,
-                input=user_message
+                input=user_message,
+                response_model=response_model
             )
 
-            import json
-            result = json.loads(response.output_text)
+            # Handle both single and batch responses
+            if len(detection_batch) == 1:
+                return [response.parsed.model_dump()]
+            else:
+                return [detection.model_dump() for detection in response.parsed.detections]
+
         except Exception as e:
+            # Check for specific structured parsing errors first
             error_str = str(e)
+            
+            # If structured parsing fails, try unstructured fallback
+            try:
+                response = client.responses.create(
+                    model=self.model,
+                    instructions=system_prompt,
+                    input=user_message
+                )
 
-            # Check for invalid_prompt error and log detailed information
-            if "invalid_prompt" in error_str.lower() and context:
-                # Build comprehensive debug message
-                debug_lines = [
-                    "=== INVALID_PROMPT ERROR DEBUGGING ===",
-                    f"Full error message: {error_str}",
-                    f"Model used: {self.model}",
-                    f"Number of detections in batch: {len(detection_batch)}",
-                    f"System prompt length: {len(system_prompt)} characters",
-                    f"System prompt preview (first 200 chars): {system_prompt[:200]}...",
-                    f"User message length: {len(user_message)} characters",
-                    f"User message preview (first 500 chars):",
-                    user_message[:500],
-                    "...",
-                    f"User message ending (last 200 chars): {user_message[-200:]}",
-                    "",
-                    "Detection details:"
-                ]
+                import json
+                result = json.loads(response.output_text)
+                
+                # Handle the response based on number of detections
+                if len(detection_batch) == 1:
+                    # Single detection - the result itself is the analysis
+                    return [result]
+                else:
+                    # Multiple detections - look for array in response
+                    if isinstance(result, list):
+                        return result
+                    elif isinstance(result, dict):
+                        # Check for 'detections' key
+                        if 'detections' in result and isinstance(result['detections'], list):
+                            return result['detections']
+                        # Check for 'analyses' key
+                        elif 'analyses' in result and isinstance(result['analyses'], list):
+                            return result['analyses']
+                        # Check for numeric keys (detection_1, detection_2, etc.)
+                        detections = []
+                        for i in range(1, len(detection_batch) + 1):
+                            key = f"detection_{i}"
+                            if key in result:
+                                detections.append(result[key])
+                        if detections:
+                            return detections
+                        # Fallback: try to find any list in the result
+                        for key, value in result.items():
+                            if isinstance(value, list) and len(value) == len(detection_batch):
+                                return value
+                    # If all else fails, wrap single result in array
+                    return [result]
+                    
+            except Exception as fallback_error:
+                # If both structured and unstructured fail, log and re-raise
+                if "invalid_prompt" in error_str.lower() and context:
+                    # Build comprehensive debug message
+                    debug_lines = [
+                        "=== INVALID_PROMPT ERROR DEBUGGING ===",
+                        f"Structured parsing error: {error_str}",
+                        f"Unstructured fallback error: {str(fallback_error)}",
+                        f"Model used: {self.model}",
+                        f"Number of detections in batch: {len(detection_batch)}",
+                        f"System prompt length: {len(system_prompt)} characters",
+                        f"System prompt preview (first 200 chars): {system_prompt[:200]}...",
+                        f"User message length: {len(user_message)} characters",
+                        f"User message preview (first 500 chars):",
+                        user_message[:500],
+                        "...",
+                        f"User message ending (last 200 chars): {user_message[-200:]}",
+                        "",
+                        "Detection details:"
+                    ]
 
-                for i, detection in enumerate(detection_batch):
-                    blast_data = detection.get('BLAST', {})
-                    species = blast_data.get('Species', 'Unknown')
-                    taxid = blast_data.get('TaxID', 'Unknown')
-                    sample = detection.get('Sample', 'Unknown')
-                    debug_lines.append(f"  Detection {i+1}: Sample={sample}, Species={species}, TaxID={taxid}")
+                    for i, detection in enumerate(detection_batch):
+                        blast_data = detection.get('BLAST', {})
+                        species = blast_data.get('Species', 'Unknown')
+                        taxid = blast_data.get('TaxID', 'Unknown')
+                        sample = detection.get('Sample', 'Unknown')
+                        debug_lines.append(f"  Detection {i+1}: Sample={sample}, Species={species}, TaxID={taxid}")
 
-                # Try to extract response ID if available
-                if hasattr(e, 'response') and hasattr(e.response, 'headers'):
-                    request_id = e.response.headers.get('x-request-id', 'Not available')
-                    debug_lines.append(f"OpenAI Request ID: {request_id}")
+                    # Try to extract response ID if available
+                    if hasattr(e, 'response') and hasattr(e.response, 'headers'):
+                        request_id = e.response.headers.get('x-request-id', 'Not available')
+                        debug_lines.append(f"OpenAI Request ID: {request_id}")
 
-                debug_lines.append("=== END DEBUGGING INFO ===")
+                    debug_lines.append("=== END DEBUGGING INFO ===")
 
-                # Log as single message
-                context.log.error("\n".join(debug_lines))
+                    # Log as single message
+                    context.log.error("\n".join(debug_lines))
 
-            # Re-raise the original exception
-            raise e
-
-        # Handle the response based on number of detections
-        if len(detection_batch) == 1:
-            # Single detection - the result itself is the analysis
-            return [result]
-        else:
-            # Multiple detections - look for array in response
-            if isinstance(result, list):
-                return result
-            elif isinstance(result, dict):
-                # Check for 'detections' key
-                if 'detections' in result and isinstance(result['detections'], list):
-                    return result['detections']
-                # Check for 'analyses' key
-                elif 'analyses' in result and isinstance(result['analyses'], list):
-                    return result['analyses']
-                # Check for numeric keys (detection_1, detection_2, etc.)
-                detections = []
-                for i in range(1, len(detection_batch) + 1):
-                    key = f"detection_{i}"
-                    if key in result:
-                        detections.append(result[key])
-                if detections:
-                    return detections
-                # Fallback: try to find any list in the result
-                for key, value in result.items():
-                    if isinstance(value, list) and len(value) == len(detection_batch):
-                        return value
-            # If all else fails, wrap single result in array
-            return [result]
+                # Re-raise the original structured parsing exception
+                raise e
 
 
 @resource(config_schema={"api_key": str, "model": str})
