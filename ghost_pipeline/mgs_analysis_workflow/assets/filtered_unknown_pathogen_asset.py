@@ -1,9 +1,13 @@
+import os
 import pandas as pd
 from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
 from ..resources.common_contaminants import is_known_contaminant
 from .pathogen_classification import pathogen_classification_asset
+
+# Feature flags for testing
+SKIP_BLAST = os.getenv("SKIP_BLAST", "false").lower() == "true"
 
 
 @asset(

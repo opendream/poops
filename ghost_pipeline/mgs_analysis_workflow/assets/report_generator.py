@@ -17,6 +17,9 @@ from ..resources.openai_resource import OpenAIResource
 # Load environment variables
 load_dotenv()
 
+# Feature flags for testing
+SKIP_REPORT_GENERATION = os.getenv("SKIP_REPORT_GENERATION", "false").lower() == "true"
+
 @asset(
     partitions_def=batch_partitions,
     io_manager_key="batch_csv_io_manager",  # Using existing CSV IO manager for simplicity
@@ -49,6 +52,22 @@ def report_generator(
     Returns:
         DataFrame with report metadata including file paths
     """
+    # Check if report generation should be skipped
+    if SKIP_REPORT_GENERATION:
+        context.log.info("SKIP_REPORT_GENERATION is True - skipping report generation")
+        
+        # Return a minimal metadata DataFrame to satisfy downstream dependencies
+        metadata_columns = [
+            'batch_id', 'report_type', 'report_path', 'generation_date', 'sample_count', 
+            'detected_pathogens', 'md5_hash', 'file_size_bytes'
+        ]
+        metadata_df = pd.DataFrame(columns=metadata_columns)
+        metadata_df.loc[0] = [
+            context.partition_key, 'markdown', 'skipped', 
+            datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 0, 0, 'skipped', 0
+        ]
+        return metadata_df
+
     # Handle empty input
     known_pathogen_count = len(ai_decision) if ai_decision is not None and not ai_decision.empty else 0
     unknown_pathogen_count = len(blast_to_ai_asset) if blast_to_ai_asset is not None and not blast_to_ai_asset.empty else 0
