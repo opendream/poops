@@ -22,7 +22,7 @@ class OpenAIResource(ConfigurableResource):
 
     def analyze_pathogen(self, system_prompt: str, detection_data: dict) -> dict:
         """
-``        Analyze a pathogen detection using OpenAI Responses API.
+        Analyze a pathogen detection using OpenAI Responses API.
 
         Args:
             system_prompt: The system prompt containing analysis instructions
