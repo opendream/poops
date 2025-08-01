@@ -1,5 +1,4 @@
 import os
-import re
 
 from dagster import RunRequest, SensorResult, sensor
 
@@ -17,8 +16,8 @@ def taxonomic_sampling_detector(
     context, taxonomic_data_location: TaxonomicDataLocationResource
 ):
     """
-    Sensor that monitors a directory for new subdirectories matching the pattern SamplingYYMMDD
-    and triggers a job to process taxonomic CSV files in those directories.
+    Sensor that monitors a directory for new subdirectories and triggers a job 
+    to process taxonomic CSV files in those directories.
     """
     # Get the monitoring directory from the resource
     monitoring_dir = taxonomic_data_location.get_directory_path()
@@ -30,21 +29,34 @@ def taxonomic_sampling_detector(
             skip_reason=f"Monitoring directory {monitoring_dir} does not exist"
         )
 
-    # Pattern for sampling directories: SamplingYYMMDD
-    pattern = re.compile(r"^Sampling(\d{6,})$")
+    # Check if files are directly in the monitoring directory
+    files = os.listdir(monitoring_dir)
+    has_csv_files = any(filename.lower().endswith('.csv') for filename in files)
+    has_fasta_files = any(filename.lower().endswith(('.fasta', '.fa')) for filename in files)
+    
+    # If relevant files are directly in the monitoring directory, use it as a single batch
+    if has_csv_files or has_fasta_files:
+        context.log.info("Found relevant files directly in monitoring directory")
+        # Use the directory name as the batch name
+        dir_name = os.path.basename(monitoring_dir)
+        sampling_dirs = [dir_name]
+        # Store the monitoring directory itself for processing
+        direct_processing = True
+    else:
+        # Find all subdirectories in the monitoring directory that might contain relevant files
+        context.log.info("Looking for relevant files in subdirectories")
+        sampling_dirs = []
+        for item in os.listdir(monitoring_dir):
+            item_path = os.path.join(monitoring_dir, item)
+            if os.path.isdir(item_path):
+                sampling_dirs.append(item)
+        direct_processing = False
 
-    # Find all directories matching the pattern
-    sampling_dirs = []
-    for item in os.listdir(monitoring_dir):
-        item_path = os.path.join(monitoring_dir, item)
-        if os.path.isdir(item_path) and pattern.match(item):
-            sampling_dirs.append(item)
-
-    # No directories found
+    # No directories or files found
     if not sampling_dirs:
-        return SensorResult(skip_reason="No taxonomic sampling directories found")
+        return SensorResult(skip_reason="No sample directories or files found")
 
-    # Sort directories by name to process in chronological order
+    # Sort directories by name for consistent processing order
     sampling_dirs.sort()
 
     # Get last processed directory from cursor
@@ -70,13 +82,35 @@ def taxonomic_sampling_detector(
 
         # Only trigger a run if this batch is new (not already processed as a partition)
         if dir_name not in known_batches:
-            dir_path = os.path.join(monitoring_dir, dir_name)
-            context.log.info(f"Found new taxonomic sampling directory: {dir_name}")
+            # If files are directly in monitoring directory, use that path
+            if direct_processing:
+                dir_path = monitoring_dir
+                # We already checked for CSV/FASTA files above
+                has_csv_files = any(filename.lower().endswith('.csv') for filename in files)
+                has_fasta_files = any(filename.lower().endswith(('.fasta', '.fa')) for filename in files)
+            else:
+                dir_path = os.path.join(monitoring_dir, dir_name)
+                # Check if the directory contains CSV files or FASTA files
+                subdir_files = os.listdir(dir_path)
+                has_csv_files = any(filename.lower().endswith('.csv') for filename in subdir_files)
+                has_fasta_files = any(filename.lower().endswith(('.fasta', '.fa')) for filename in subdir_files)
+            
+            if not (has_csv_files or has_fasta_files):
+                context.log.info(f"Skipping {dir_name} - no CSV or FASTA files found")
+                continue
+                
+            file_types = []
+            if has_csv_files:
+                file_types.append("CSV")
+            if has_fasta_files:
+                file_types.append("FASTA")
+                
+            context.log.info(f"Found sample data with {' and '.join(file_types)} files in {dir_name}")
 
             # Create a run request for this directory
             run_requests.append(
                 RunRequest(
-                    run_key=f"taxonomic_dir_{dir_name}",
+                    run_key=f"sample_data_{dir_name}",
                     partition_key=dir_name,
                     run_config={
                         "ops": {
@@ -88,7 +122,7 @@ def taxonomic_sampling_detector(
                             },
                         }
                     },
-                    tags={"taxonomic_sampling_directory": dir_name},
+                    tags={"sample_data_location": dir_path},
                 )
             )
 
@@ -103,5 +137,5 @@ def taxonomic_sampling_detector(
         return SensorResult(run_requests=run_requests, cursor=next_cursor)
     else:
         return SensorResult(
-            skip_reason=f"No new taxonomic sampling directories found after {last_processed}"
+            skip_reason=f"No new sample directories with CSV or FASTA files found after {last_processed}"
         )
