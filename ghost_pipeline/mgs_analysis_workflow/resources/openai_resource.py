@@ -22,7 +22,7 @@ class OpenAIResource(ConfigurableResource):
 
     def analyze_pathogen(self, system_prompt: str, detection_data: dict) -> dict:
         """
-        Analyze a pathogen detection using OpenAI API.
+``        Analyze a pathogen detection using OpenAI Responses API.
 
         Args:
             system_prompt: The system prompt containing analysis instructions
@@ -33,8 +33,8 @@ class OpenAIResource(ConfigurableResource):
         """
         client = self.create_client()
 
-        # Format the user message with detection data
-        user_message = f"""Please analyze the following viral detection:
+        # Format the input message with detection data
+        input_message = f"""Please analyze the following viral detection:
 
 Taxonomic Assignment: {detection_data.get('Taxon', 'Unknown')}
 NT Read Count: {detection_data.get('NT_ReadCount', 0)}
@@ -56,17 +56,14 @@ Note: Coverage statistics, negative control presence, and virulence genes are no
 
 Please provide your analysis in the JSON format specified in the prompt."""
 
-        response = client.chat.completions.create(
+        response = client.responses.create(
             model=self.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message}
-            ],
-            response_format={"type": "json_object"}
+            instructions=system_prompt,
+            input=input_message
         )
 
         import json
-        return json.loads(response.choices[0].message.content)
+        return json.loads(response.output_text)
 
     def analyze_pathogen_batch(self, system_prompt: str, detection_batch: list, context=None) -> list:
         """
@@ -89,11 +86,11 @@ Please provide your analysis in the JSON format specified in the prompt."""
 
     def _analyze_known_pathogen_batch(self, client, system_prompt: str, detection_batch: list) -> list:
         """Analyze known pathogen detections."""
-        # Format the user message with all detections
-        user_message = f"Please analyze the following {len(detection_batch)} viral detections:\n\n"
+        # Format the input message with all detections
+        input_message = f"Please analyze the following {len(detection_batch)} viral detections:\n\n"
 
         for i, detection_data in enumerate(detection_batch, 1):
-            user_message += f"""Detection #{i}:
+            input_message += f"""Detection #{i}:
 Taxonomic Assignment: {detection_data.get('Taxon', 'Unknown')}
 NT Read Count: {detection_data.get('NT_ReadCount', 0)}
 NT RPM: {detection_data.get('NT_RPM', 0)}
@@ -112,21 +109,18 @@ Sample Metadata:
 
 """
 
-        user_message += """Note: Coverage statistics, negative control presence, and virulence genes are not available in this pipeline.
+        input_message += """Note: Coverage statistics, negative control presence, and virulence genes are not available in this pipeline.
 
 Please provide your analysis as a JSON array where each element corresponds to the detection number above, following the format specified in the prompt."""
 
-        response = client.chat.completions.create(
+        response = client.responses.create(
             model=self.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message}
-            ],
-            response_format={"type": "json_object"}
+            instructions=system_prompt,
+            input=input_message
         )
 
         import json
-        result = json.loads(response.choices[0].message.content)
+        result = json.loads(response.output_text)
 
         # Handle both array and object with 'detections' key
         if isinstance(result, list):
@@ -144,17 +138,17 @@ Please provide your analysis as a JSON array where each element corresponds to t
         """Analyze unknown pathogen detections with detailed format for unknown pathogen prompt."""
         # Detailed format for unknown pathogen workflow as specified in the prompt
         user_message = f"Please analyze the following {len(detection_batch)} BLAST-identified unknown pathogen detections:\n\n"
-        
+
         # Convert batch data to JSON format expected by the prompt
         import json
         detections_json = []
-        
+
         for i, detection_data in enumerate(detection_batch, 1):
             blast_data = detection_data.get('BLAST', {})
             metrics = detection_data.get('Metrics', {})
-            context = detection_data.get('Context', {})
+            detection_context = detection_data.get('Context', {})
             blast_details = detection_data.get('BLASTDetails', {})
-            
+
             # Structure data according to unknown pathogen prompt format
             detection_json = {
                 "DetectionNumber": i,
@@ -192,35 +186,32 @@ Please provide your analysis as a JSON array where each element corresponds to t
                     "Z_Score": metrics.get('Z_Score', 0)
                 },
                 "ControlAndContext": {
-                    "NegativeControlStatus": "Absent" if context.get('WaterControl', 'No') == 'No' else "Present",
+                    "NegativeControlStatus": "Absent" if detection_context.get('WaterControl', 'No') == 'No' else "Present",
                     "SampleMetadata": {
-                        "HostSpecies": context.get('Host', 'Unknown'),
-                        "GeographicLocation": context.get('Location', 'Unknown'),
-                        "SampleType": context.get('SampleType', 'Unknown')
+                        "HostSpecies": detection_context.get('Host', 'Unknown'),
+                        "GeographicLocation": detection_context.get('Location', 'Unknown'),
+                        "SampleType": detection_context.get('SampleType', 'Unknown')
                     },
                     "PipelineWorkflow": "Unknown Pathogen Workflow"
                 }
             }
             detections_json.append(detection_json)
-        
+
         user_message += json.dumps(detections_json, indent=2)
         user_message += "\n\nPlease provide your analysis following the structured format specified in the prompt. If analyzing multiple detections, return a JSON object with a 'detections' key containing an array of analysis objects, one per detection."
 
         try:
-            response = client.chat.completions.create(
+            response = client.responses.create(
                 model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message}
-                ],
-                response_format={"type": "json_object"}
+                instructions=system_prompt,
+                input=user_message
             )
 
             import json
-            result = json.loads(response.choices[0].message.content)
+            result = json.loads(response.output_text)
         except Exception as e:
             error_str = str(e)
-            
+
             # Check for invalid_prompt error and log detailed information
             if "invalid_prompt" in error_str.lower() and context:
                 # Build comprehensive debug message
@@ -239,24 +230,24 @@ Please provide your analysis as a JSON array where each element corresponds to t
                     "",
                     "Detection details:"
                 ]
-                
+
                 for i, detection in enumerate(detection_batch):
                     blast_data = detection.get('BLAST', {})
                     species = blast_data.get('Species', 'Unknown')
                     taxid = blast_data.get('TaxID', 'Unknown')
                     sample = detection.get('Sample', 'Unknown')
                     debug_lines.append(f"  Detection {i+1}: Sample={sample}, Species={species}, TaxID={taxid}")
-                
+
                 # Try to extract response ID if available
                 if hasattr(e, 'response') and hasattr(e.response, 'headers'):
                     request_id = e.response.headers.get('x-request-id', 'Not available')
                     debug_lines.append(f"OpenAI Request ID: {request_id}")
-                
+
                 debug_lines.append("=== END DEBUGGING INFO ===")
-                
+
                 # Log as single message
                 context.log.error("\n".join(debug_lines))
-            
+
             # Re-raise the original exception
             raise e
 

@@ -528,37 +528,37 @@ def filter_blast_by_max_bit_score(
 ) -> pd.DataFrame:
     """
     Filter BLAST results to keep only the top N results by bit_score for each tax_id per sample.
-    
+
     Args:
         blast_df: DataFrame with BLAST results
         max_results_per_taxid: Maximum number of results to keep per tax_id per sample
         context: Dagster execution context
-        
+
     Returns:
         Filtered DataFrame with top N results by bit_score per tax_id per sample
     """
     if blast_df.empty:
         context.log.warning("No BLAST results to filter")
         return blast_df
-        
+
     initial_count = len(blast_df)
     context.log.info(f"Filtering BLAST results: {initial_count} initial results")
     context.log.info(f"Keeping top {max_results_per_taxid} result(s) per tax_id per sample")
-    
+
     # Group by sample_name and tax_id, then keep top N by bit_score
     filtered_results = []
-    
+
     for (sample_name, tax_id), group in blast_df.groupby(['sample_name', 'tax_id']):
         # Sort by bit_score descending, then by identity_percent descending as tiebreaker
         sorted_group = group.sort_values(
-            ['bit_score', 'identity_percent'], 
+            ['bit_score', 'identity_percent'],
             ascending=[False, False]
         )
-        
+
         # Keep only top N results
         top_results = sorted_group.head(max_results_per_taxid)
         filtered_results.append(top_results)
-        
+
         # Log filtering for this group
         if len(group) > max_results_per_taxid:
             context.log.info(
@@ -566,19 +566,19 @@ def filter_blast_by_max_bit_score(
                 f"kept {len(top_results)}/{len(group)} results "
                 f"(top bit_score: {top_results.iloc[0]['bit_score']:.1f})"
             )
-    
+
     # Combine all filtered results
     if filtered_results:
         result_df = pd.concat(filtered_results, ignore_index=True)
     else:
         result_df = pd.DataFrame()
-    
+
     final_count = len(result_df)
     filtered_out = initial_count - final_count
-    
+
     context.log.info(f"BLAST filtering complete: {final_count} results retained, {filtered_out} filtered out")
-    
+
     if filtered_out > 0:
         context.log.info(f"Filtering efficiency: {filtered_out/initial_count*100:.1f}% reduction")
-    
+
     return result_df
