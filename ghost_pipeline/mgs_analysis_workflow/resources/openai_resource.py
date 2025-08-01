@@ -1,7 +1,14 @@
 import os
+import json
 from dagster import ConfigurableResource, resource
 from openai import OpenAI
-from typing import Optional, Union
+from typing import Optional, Union, List, Dict, Any
+
+try:
+    import tiktoken
+    TIKTOKEN_AVAILABLE = True
+except ImportError:
+    TIKTOKEN_AVAILABLE = False
 from ..models.llm_response_models import (
     KnownPathogenAnalysis,
     KnownPathogenBatchResponse,
@@ -13,12 +20,29 @@ from ..models.llm_response_models import (
 
 
 class OpenAIResource(ConfigurableResource):
-    """Resource for interacting with OpenAI API for pathogen classification."""
+    """Resource for interacting with OpenAI API for pathogen classification with dynamic batch sizing."""
 
     api_key: Optional[str] = None
     model: str = "o3-mini"
     max_concurrent_requests: int = 5
     max_detections_per_batch: int = 10
+    
+    # Phase 2: Dynamic batch sizing configuration
+    max_tokens_per_batch: int = 120000  # Conservative limit for o3-mini
+    token_buffer_percent: float = 0.15  # 15% buffer for response tokens
+    enable_dynamic_batching: bool = True
+    
+    def __post_init__(self):
+        """Initialize token encoding for dynamic batching."""
+        super().__post_init__()
+        if self.enable_dynamic_batching and TIKTOKEN_AVAILABLE:
+            try:
+                self._tokenizer = tiktoken.encoding_for_model(self.model)
+            except KeyError:
+                # Fallback for models not in tiktoken
+                self._tokenizer = tiktoken.get_encoding("cl100k_base")
+        else:
+            self._tokenizer = None
 
     def create_client(self) -> OpenAI:
         """Create OpenAI client with configuration."""
@@ -94,17 +118,22 @@ Please provide your analysis in the JSON format specified in the prompt."""
 
     def analyze_pathogen_batch(self, system_prompt: str, detection_batch: list, context=None) -> list:
         """
-        Analyze multiple pathogen detections in a single API call.
+        Analyze multiple pathogen detections with dynamic batch processing.
 
         Args:
             system_prompt: The system prompt containing analysis instructions
-            detection_batch: List of dictionaries containing pathogen detection metrics
+            detection_batch: List of detection data dictionaries
+            context: Optional context for logging
 
         Returns:
-            List of dictionaries with classification results
+            List of analysis results, one per detection
         """
         client = self.create_client()
 
+        # Phase 2: Dynamic batch sizing based on token count
+        if self.enable_dynamic_batching and self._tokenizer and len(detection_batch) > 1:
+            return self._analyze_batch_with_dynamic_sizing(client, system_prompt, detection_batch, context)
+        
         # Check if this is the unknown pathogen workflow (simplified format)
         if detection_batch and 'BLAST' in detection_batch[0]:
             return self._analyze_unknown_pathogen_batch(client, system_prompt, detection_batch, context)
@@ -356,12 +385,169 @@ Please provide your analysis as a JSON array where each element corresponds to t
 
                 # Re-raise the original structured parsing exception
                 raise e
+    
+    def _analyze_batch_with_dynamic_sizing(self, client, system_prompt: str, detection_batch: list, context=None) -> list:
+        """
+        Analyze batch with dynamic sizing based on token counting.
+        
+        Args:
+            client: OpenAI client instance
+            system_prompt: System prompt
+            detection_batch: List of detections to analyze
+            context: Optional context for logging
+            
+        Returns:
+            List of analysis results
+        """
+        # Determine workflow type
+        is_unknown_workflow = detection_batch and 'BLAST' in detection_batch[0]
+        
+        # Calculate dynamic batch sizes
+        optimized_batches = self._calculate_dynamic_batches(system_prompt, detection_batch, is_unknown_workflow, context)
+        
+        if context:
+            batch_sizes = [len(batch) for batch in optimized_batches]
+            avg_batch_size = sum(batch_sizes) / len(batch_sizes) if batch_sizes else 0
+            context.log.info(f"Dynamic batching: {len(optimized_batches)} batches, avg size: {avg_batch_size:.1f}, sizes: {batch_sizes}")
+        
+        # Process each optimized batch
+        all_results = []
+        for i, batch in enumerate(optimized_batches):
+            if is_unknown_workflow:
+                batch_results = self._analyze_unknown_pathogen_batch(client, system_prompt, batch, context)
+            else:
+                batch_results = self._analyze_known_pathogen_batch(client, system_prompt, batch)
+            all_results.extend(batch_results)
+            
+        return all_results
+    
+    def _calculate_dynamic_batches(self, system_prompt: str, detection_batch: list, is_unknown_workflow: bool, context=None) -> List[List[Dict]]:
+        """
+        Calculate optimal batch sizes based on token counting.
+        
+        Args:
+            system_prompt: System prompt
+            detection_batch: List of detections
+            is_unknown_workflow: Whether this is unknown pathogen workflow
+            context: Optional context for logging
+            
+        Returns:
+            List of optimized batches
+        """
+        if not self._tokenizer:
+            # Fallback to static batching
+            batch_size = min(self.max_detections_per_batch, len(detection_batch))
+            return [detection_batch[i:i + batch_size] for i in range(0, len(detection_batch), batch_size)]
+        
+        # Calculate base prompt tokens
+        system_tokens = len(self._tokenizer.encode(system_prompt))
+        
+        # Calculate buffer for response tokens
+        max_input_tokens = int(self.max_tokens_per_batch * (1 - self.token_buffer_percent))
+        available_tokens = max_input_tokens - system_tokens
+        
+        if context:
+            context.log.info(f"Token budget: {self.max_tokens_per_batch} total, {system_tokens} system, {available_tokens} available for detections")
+        
+        # Build batches dynamically
+        batches = []
+        current_batch = []
+        current_tokens = 0
+        
+        for detection in detection_batch:
+            # Estimate tokens for this detection
+            detection_tokens = self._estimate_detection_tokens(detection, is_unknown_workflow)
+            
+            # Check if adding this detection would exceed token limit
+            if current_batch and (current_tokens + detection_tokens > available_tokens):
+                # Finalize current batch
+                batches.append(current_batch)
+                current_batch = [detection]
+                current_tokens = detection_tokens
+            else:
+                # Add to current batch
+                current_batch.append(detection)
+                current_tokens += detection_tokens
+                
+            # Also respect max detections per batch as hard limit
+            if len(current_batch) >= self.max_detections_per_batch:
+                batches.append(current_batch)
+                current_batch = []
+                current_tokens = 0
+        
+        # Add final batch if not empty
+        if current_batch:
+            batches.append(current_batch)
+            
+        if context:
+            token_usage = [self._estimate_batch_tokens(batch, system_tokens, is_unknown_workflow) for batch in batches]
+            context.log.info(f"Batch token usage: {token_usage} (max: {self.max_tokens_per_batch})")
+            
+        return batches
+    
+    def _estimate_detection_tokens(self, detection: Dict[str, Any], is_unknown_workflow: bool) -> int:
+        """
+        Estimate token count for a single detection.
+        
+        Args:
+            detection: Detection data dictionary
+            is_unknown_workflow: Whether this is unknown pathogen workflow
+            
+        Returns:
+            Estimated token count
+        """
+        if not self._tokenizer:
+            # Rough estimate: unknown workflow ~300 tokens, known workflow ~150 tokens
+            return 300 if is_unknown_workflow else 150
+            
+        # Convert detection to string representation similar to what goes in the prompt
+        if is_unknown_workflow:
+            # More detailed format for unknown pathogen workflow
+            detection_str = json.dumps(detection, indent=2)
+        else:
+            # Simpler format for known pathogen workflow
+            detection_str = f"""
+Taxon: {detection.get('Taxon', '')}
+NT_ReadCount: {detection.get('NT_ReadCount', 0)}
+NT_RPM: {detection.get('NT_RPM', 0)}
+Sample: {detection.get('SampleMetadata', {}).get('SampleName', '')}
+"""
+        
+        return len(self._tokenizer.encode(detection_str))
+    
+    def _estimate_batch_tokens(self, batch: List[Dict], system_tokens: int, is_unknown_workflow: bool) -> int:
+        """
+        Estimate total token count for a batch.
+        
+        Args:
+            batch: List of detections in batch
+            system_tokens: Token count for system prompt
+            is_unknown_workflow: Whether this is unknown pathogen workflow
+            
+        Returns:
+            Estimated total token count
+        """
+        detection_tokens = sum(self._estimate_detection_tokens(det, is_unknown_workflow) for det in batch)
+        
+        # Add overhead for batch formatting (JSON structure, etc.)
+        batch_overhead = 50 + (len(batch) * 20)  # Base overhead plus per-detection overhead
+        
+        return system_tokens + detection_tokens + batch_overhead
 
 
-@resource(config_schema={"api_key": str, "model": str})
+@resource(config_schema={
+    "api_key": str, 
+    "model": str,
+    "max_tokens_per_batch": int,
+    "token_buffer_percent": float,
+    "enable_dynamic_batching": bool
+})
 def openai_resource(context):
     """Legacy resource definition for backward compatibility."""
     return OpenAIResource(
         api_key=context.resource_config.get("api_key"),
-        model=context.resource_config.get("model", "gpt-4-turbo-preview")
+        model=context.resource_config.get("model", "o3-mini"),
+        max_tokens_per_batch=context.resource_config.get("max_tokens_per_batch", 120000),
+        token_buffer_percent=context.resource_config.get("token_buffer_percent", 0.15),
+        enable_dynamic_batching=context.resource_config.get("enable_dynamic_batching", True)
     )
