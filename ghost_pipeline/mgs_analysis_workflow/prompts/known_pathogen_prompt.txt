@@ -96,13 +96,16 @@ present_in_controls = TRUE?
 | Factor | Strong Evidence | Weak Evidence |
 |--------|----------------|---------------|
 | present_in_controls | FALSE | TRUE |
-| Z-score | ≥ 2 | < 2 |
+| Z-score | ≥ 1 | < 1 |
 | Known contaminant | No | Yes |
 
 - **Key Question**: Is the taxon detected in water controls?
 - **Weight**: This is your most important criterion
+- **IMPORTANT**: The `ContaminationCheck` field MUST reflect whether the taxon is present in controls
+  - If `PresentInControls` is TRUE → `ContaminationCheck` should indicate possible contamination risk
+  - If `PresentInControls` is FALSE → `ContaminationCheck` should indicate low contamination risk
 
-### 2️⃣ DETECTION CONFIDENCE
+### 2️⃣ ALIGNMENT QUALITY (previously "DETECTION CONFIDENCE")
 | Factor | Strong Evidence | Moderate Evidence | Weak Evidence |
 |--------|----------------|-------------------|---------------|
 | Read count | ≥ 10 reads | 3-9 reads | < 3 reads |
@@ -111,14 +114,16 @@ present_in_controls = TRUE?
 | Percent identity | ≥ 95% | 85-94% | < 85% |
 | Alignment length | ≥ 100bp | 50-99bp | < 50bp |
 | E-value | ≤ 10^-10 | 10^-10 to 10^-5 | > 10^-5 |
+- **IMPORTANT**: This assessment should be output in the `AlignmentQuality` field as "High", "Moderate", or "Low"
 
-### 3️⃣ CONTEXTUAL RELEVANCE
+### 3️⃣ CONTEXTUAL MATCH (previously "CONTEXTUAL RELEVANCE")
 | Factor | High Relevance | Low Relevance |
 |--------|---------------|---------------|
 | Host compatibility | Known to infect host | Not known to infect host |
 | Geographic relevance | Endemic to region | Not reported in region |
 | BSL Level | ≥ BSL-2 | BSL-1 |
 | Public health concern | Listed by CDC/WHO/FAO/WOAH | Not listed |
+- **IMPORTANT**: This assessment should be output in the `ContextualMatch` field as "High", "Moderate", or "Low"
 
 
 ## OUTPUT FORMAT
@@ -129,10 +134,11 @@ present_in_controls = TRUE?
   "SampleName": "[sample name]",
   "Taxon": "[taxon name]",
   "PresentInControls": "[TRUE or FALSE]",
-  "ContaminationAssessment": "[assessment of contamination potential]",
-  "DetectionConfidence": "[High, Moderate, or Low]",
-  "ContextualRelevance": "[High, Moderate, or Low]",
+  "ContaminationCheck": "[assessment of contamination potential]",
+  "AlignmentQuality": "[High, Moderate, or Low]",
+  "ContextualMatch": "[High, Moderate, or Low]",
   "PriorityPathogen": "[Yes or No]",
+  "PriorityPathogenRationale": "[why this is or is not a priority pathogen]",
   "FinalCall": "[True Positive, False Positive, or Ambiguous]",
   "Rationale": "[concise explanation that MUST mention present_in_controls status]"
 }
@@ -144,13 +150,17 @@ present_in_controls = TRUE?
   "SampleName": "S8_M",
   "Taxon": "Henipavirus Nipahense",
   "PresentInControls": "FALSE",
-  "ContaminationAssessment": "Low risk - not found in negative controls",
-  "DetectionConfidence": "High",
-  "ContextualRelevance": "High - BSL-4 pathogen known to infect host",
+  "ContaminationCheck": "Low risk - not found in negative controls",
+  "AlignmentQuality": "High",
+  "ContextualMatch": "High - BSL-4 pathogen known to infect host",
   "PriorityPathogen": "Yes",
+  "PriorityPathogenRationale": "BSL-4 pathogen with significant public health concern",
   "FinalCall": "True Positive",
   "Rationale": "High confidence detection with present_in_controls=FALSE, strong read support (150 reads), and BSL-4 classification."
 }
 ```
 
-**IMPORTANT**: The `Rationale` field MUST explicitly state the `present_in_controls` value as a key decision factor.
+**IMPORTANT NOTES**:
+- The `Rationale` field MUST explicitly state the `present_in_controls` value as a key decision factor
+- The `PriorityPathogen` field must be either "Yes" or "No" (not "Unknown")
+- The `PriorityPathogenRationale` field should explain why the pathogen is or isn't a priority
