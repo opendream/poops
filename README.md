@@ -1,32 +1,26 @@
-# GHOST Pipeline: Genomic Host-pathogen Omics Surveillance Technology
+# GHOST pipeline
 
 ## Overview
 
-GHOST Pipeline (Genomic Host-pathogen Omics Surveillance Technology) is a next-generation metagenomic sequencing pipeline designed to detect, classify, and report on pathogens in environmental and clinical samples. This system uses a combination of bioinformatics tools, machine learning algorithms, and large language models (LLMs) to provide comprehensive pathogen detection and analysis reports.
+GHOST pipeline is a next-generation metagenomic sequencing pipeline designed to detect, classify, and report on pathogens in environmental and clinical samples. 
 
-The pipeline processes raw metagenomic data, identifies potential pathogens, validates their presence through robust confidence scoring, and generates detailed reports with insights and recommendations for further action.
+The pipeline contains 3 packages which are managed by the opensource data orchestration tool [Dagster](https://docs.dagster.io/). All packages can be executed independently or in tandem. 
 
-## Features
+1. `czid_workflow`: performs a local execution of CZID's [short-read MNGS workflow](https://github.com/chanzuckerberg/czid-workflows/blob/main/workflows/short-read-mngs/README.md).
+   - input: paired-end Illumina sequencing FASTA/Q files
+   - output: taxon classifications, contigs, summary files.
 
-- **Taxonomic Classification**: Analysis and classification of genomic sequences to identify pathogens
-- **Reference Database Integration**: Uses NCBI nr/nt databases and custom virus-host databases
-- **Multiple Confidence Levels**: True Positive, Moderate, False Positive, and Ambiguous detection classifications
-- **Contaminant Filtering**: Advanced filtering of known lab contaminants, phages, and common environmental microbes
-- **CZID Workflow Integration**: Direct integration with Chan Zuckerberg ID (CZID) metagenomics workflows
-- **Enhanced BLAST Analysis**: BLAST result filtering with confidence scoring and redundancy removal
-- **Machine Learning Enhancement**: LLM-driven analysis for improved detection and insights
-- **Comprehensive Reporting**: Generates detailed PDF/Markdown reports with expert analysis and recommendations
-- **Batch Processing**: Process multiple samples in batches with partition-based workflows
-- **Robust Data Management**: Structured I/O management for CSV and FASTA data
-- **Customizable Execution**: Environment variables for flexible deployment configurations
-- **Web Service Integration**: BLAST API service for extended sequence analysis capabilities
+2.  `mgs_analysis_workflow`: enriches output from czid_workflow and performs downstream analysis.
+   - input: all output files from czid_workflow
+   - output: pathogen identifications via Virus Host DB, LLM-enhanced pathogen detections, final user-friendly summary report.
+           
+3.  `blast_api`: optional Node.js service for automated BLAST confirmation of ambiguous pathogen detections.
 
 ## Repository Structure
 
 ```
 ghost_pipeline/
 ├── docs/                    # Documentation and specifications
-│   ├── dagster-101.md       # Dagster introduction for users
 │   └── specifications/      # Detailed specifications for components
 ├── ghost_pipeline/          # Main project code and configuration
 │   ├── blast_api/           # Node.js BLAST API service
@@ -44,7 +38,6 @@ ghost_pipeline/
 │   │   ├── resources/       # Resource definitions and shared utilities
 │   │   ├── sensors/         # File system monitoring sensors
 │   │   └── templates/       # Report templates
-│   ├── sampling_data/       # Sample data directory
 │   └── pyproject.toml       # Python package dependencies
 ```
 
@@ -111,6 +104,41 @@ The following environment variables control the pipeline's behavior:
 - `MINIWDL_TIMEOUT`: Timeout in seconds for miniwdl execution (default: 3600)
 - Database configuration (if using PostgreSQL)
 
+## Execution
+
+### Using Dagster UI
+
+1. **Start Dagster Web Server**:
+   ```bash
+   cd ghost_pipeline
+   poetry run dagster dev
+   ```
+
+2. **Access the Dagster UI**:
+   Open http://localhost:3000 in your browser
+
+3. **Launch Jobs**:
+   Navigate to the "Jobs" tab and launch the czid_workflow or mgs_analysis_workflow.
+
+## Pipeline Workflow
+
+1. **Data Ingestion**: Monitors for new FASTQ data and ingests it into the pipeline
+2. **CZID Processing**: Processes raw reads through the CZID metagenomic pipeline
+3. **Taxonomic Classification**: Identifies and classifies potential pathogens
+4. **Contaminant Filtering**: Removes known laboratory and environmental contaminants
+5. **BLAST Analysis**: Performs BLAST searches on filtered contigs for confirmation
+6. **Confidence Assessment**: Evaluates detections with multi-level confidence scoring
+7. **Reference Matching**: Compares identified taxa with virus-host reference databases
+8. **AI-Enhanced Analysis**: Uses LLMs to validate and enrich detection results
+9. **Report Generation**: Creates comprehensive reports with insights and recommendations
+
+## Outputs
+
+- **CSV Reports**: Detailed tabular data on all detections
+- **Markdown Reports**: Human-readable analysis reports
+- **PDF Reports**: Publication-ready reports for distribution
+- **Metadata**: Execution metadata and performance metrics
+
 ## CZID Workflow Integration
 
 The `czid_workflow` package provides direct integration with the Chan Zuckerberg ID (CZID) metagenomics pipeline, which uses Workflow Description Language (WDL) for execution.
@@ -173,46 +201,8 @@ The pipeline integrates CZID workflows in the following ways:
    
 For more detailed information on the CZID workflows, refer to the [CZID Workflows Documentation](https://github.com/chanzuckerberg/czid-workflows/blob/main/workflows/short-read-mngs/README.md).
 
-## Execution
-
-### Using Dagster UI
-
-1. **Start Dagster Web Server**:
-   ```bash
-   cd ghost_pipeline
-   poetry run dagster dev
-   ```
-
-2. **Access the Dagster UI**:
-   Open http://localhost:3000 in your browser
-
-3. **Launch Jobs**:
-   Navigate to the "Jobs" tab and launch the taxonomic_data_integration_job or other available jobs.
-
-## Pipeline Workflow
-
-1. **Data Ingestion**: Monitors for new FASTQ data and ingests it into the pipeline
-2. **CZID Processing**: Processes raw reads through the CZID metagenomic pipeline
-3. **Taxonomic Classification**: Identifies and classifies potential pathogens
-4. **Contaminant Filtering**: Removes known laboratory and environmental contaminants
-5. **BLAST Analysis**: Performs BLAST searches on filtered contigs for confirmation
-6. **Confidence Assessment**: Evaluates detections with multi-level confidence scoring
-7. **Reference Matching**: Compares identified taxa with virus-host reference databases
-8. **AI-Enhanced Analysis**: Uses LLMs to validate and enrich detection results
-9. **Report Generation**: Creates comprehensive reports with insights and recommendations
-
-## Outputs
-
-- **CSV Reports**: Detailed tabular data on all detections
-- **Markdown Reports**: Human-readable analysis reports
-- **PDF Reports**: Publication-ready reports for distribution
-- **Metadata**: Execution metadata and performance metrics
-
 ## Documentation
 
-For more detailed information, refer to the documentation:
-
-- [Dagster 101: Introduction for GHOST Pipeline Users](docs/dagster-101.md)
 - [Pathogen Classification Specification](docs/specifications/pathogen_classification_asset.md)
 - [Custom Batch I/O Manager](docs/specifications/custom-batch-io-manager.md)
 - [Virus-Host Database Specification](docs/specifications/reference_database/virus-host-db-specification.md)
