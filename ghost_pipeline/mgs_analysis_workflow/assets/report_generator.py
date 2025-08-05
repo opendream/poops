@@ -28,14 +28,14 @@ SKIP_REPORT_GENERATION = os.getenv("SKIP_REPORT_GENERATION", "false").lower() ==
 )
 def report_generator(
     context: AssetExecutionContext,
-    ai_decision: pd.DataFrame,
-    blast_to_ai_asset: pd.DataFrame,
+    ai_decision_known: pd.DataFrame,
+    ai_decision_unknown: pd.DataFrame,
 ) -> pd.DataFrame:
     """
     Generates a comprehensive markdown report from AI decision results and converts to PDF.
 
     This asset performs the following:
-    1. Merges Known Pathogen (ai_decision) and Unknown Pathogen (blast_to_ai_asset) results
+    1. Merges Known Pathogen (ai_decision_known) and Unknown Pathogen (ai_decision_unknown) results
     2. Processes combined AI decision data into a structured format
     3. Uses OpenAI's LLM to generate expert content for the report sections
     4. Renders a Markdown report using a template with the LLM-generated content
@@ -46,8 +46,8 @@ def report_generator(
 
     Args:
         context: Dagster execution context
-        ai_decision: DataFrame with Known Pathogen AI decision results (CZID hits)
-        blast_to_ai_asset: DataFrame with Unknown Pathogen AI decision results (BLAST hits)
+        ai_decision_known: DataFrame with Known Pathogen AI decision results (CZID hits)
+        ai_decision_unknown: DataFrame with Unknown Pathogen AI decision results (BLAST hits)
 
     Returns:
         DataFrame with report metadata including file paths
@@ -69,14 +69,14 @@ def report_generator(
         return metadata_df
 
     # Handle empty input
-    known_pathogen_count = len(ai_decision) if ai_decision is not None and not ai_decision.empty else 0
-    unknown_pathogen_count = len(blast_to_ai_asset) if blast_to_ai_asset is not None and not blast_to_ai_asset.empty else 0
+    known_pathogen_count = len(ai_decision_known) if ai_decision_known is not None and not ai_decision_known.empty else 0
+    unknown_pathogen_count = len(ai_decision_unknown) if ai_decision_unknown is not None and not ai_decision_unknown.empty else 0
 
     context.log.info(f"Known Pathogen (CZID) results: {known_pathogen_count}")
     context.log.info(f"Unknown Pathogen (BLAST) results: {unknown_pathogen_count}")
 
     # Merge the two dataframes, adding source flags
-    merged_df = merge_pathogen_results(ai_decision, blast_to_ai_asset, context)
+    merged_df = merge_pathogen_results(ai_decision_known, ai_decision_unknown, context)
 
     if merged_df.empty:
         context.log.warning("No pathogen data available from either source. Generating empty report.")

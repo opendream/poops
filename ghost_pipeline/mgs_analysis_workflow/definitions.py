@@ -1,11 +1,12 @@
 from dagster import Definitions
 
 from mgs_analysis_workflow.assets import all_assets
-from mgs_analysis_workflow.assets.ai_decision import ai_decision
+from mgs_analysis_workflow.assets.ai_decision_known import ai_decision_known
+from mgs_analysis_workflow.assets.ai_decision_unknown import ai_decision_unknown
 from mgs_analysis_workflow.assets.pathogen_classification import pathogen_classification_asset
-from mgs_analysis_workflow.assets.positive_detection_asset import positive_detection_asset
-from mgs_analysis_workflow.assets.filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
-from mgs_analysis_workflow.assets.filtered_fasta_sequences_asset import filtered_fasta_sequences_asset
+from mgs_analysis_workflow.assets.filter_known_pathogens import filter_known_pathogens
+from mgs_analysis_workflow.assets.filter_unknown_pathogens import filter_unknown_pathogens
+from mgs_analysis_workflow.assets.filter_contigs_unknown import filter_contigs_unknown
 from mgs_analysis_workflow.assets.report_generator import report_generator
 from mgs_analysis_workflow.assets.virus_host_database import (
     virus_host_filtered_data,
@@ -33,10 +34,11 @@ virus_host_assets = [
 
 pathogen_assets = [
     pathogen_classification_asset,
-    positive_detection_asset,
-    ai_decision,
-    filtered_unknown_pathogen_asset,
-    filtered_fasta_sequences_asset,
+    filter_known_pathogens,
+    ai_decision_known,
+    ai_decision_unknown,
+    filter_unknown_pathogens,
+    filter_contigs_unknown,
     report_generator,
 ]
 
