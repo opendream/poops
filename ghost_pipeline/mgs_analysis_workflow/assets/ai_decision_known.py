@@ -24,6 +24,7 @@ def ai_decision_known(
     context: AssetExecutionContext,
     filter_known_pathogens: pd.DataFrame,
     known_pathogen_asset: pd.DataFrame,
+    negative_control_data: pd.DataFrame,
 ) -> pd.DataFrame:
     """
     Analyzes positive pathogen detections using OpenAI with parallel batch processing.
@@ -34,8 +35,9 @@ def ai_decision_known(
 
     Args:
         context: Dagster asset execution context
-        positive_detection_asset: Positive pathogen detections
+        filter_known_pathogens: Positive pathogen detections
         known_pathogen_asset: Known pathogens with full detection metrics
+        negative_control_data: Data from water control samples (negative controls)
 
     Returns:
         DataFrame with LLM decision results
@@ -68,6 +70,15 @@ def ai_decision_known(
 
     # Convert tax_id to string for merging
     filter_known_pathogens["tax_id"] = filter_known_pathogens["tax_id"].astype(str)
+    
+    # Extract set of taxids from negative controls for efficient lookups
+    control_taxids = set()
+    if not negative_control_data.empty:
+        negative_control_data["tax_id"] = negative_control_data["tax_id"].astype(str)
+        control_taxids = set(negative_control_data["tax_id"].unique())
+        context.log.info(f"Found {len(control_taxids)} unique taxids in negative control samples")
+    else:
+        context.log.info("No negative control data available for comparison")
 
     # Get configuration from OpenAI resource
     openai_client = context.resources.openai_client
@@ -132,14 +143,14 @@ def ai_decision_known(
         # Sequential processing if concurrency is disabled
         for i, batch in enumerate(batches):
             context.log.info(f"Processing batch {i+1}/{len(batches)} sequentially")
-            batch_results = process_batch_sync(context, batch, system_prompt, i+1)
+            batch_results = process_batch_sync(context, batch, system_prompt, control_taxids, i+1)
             all_results.extend(batch_results)
     else:
         # Parallel processing with ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
             # Submit all batch processing tasks
             futures = {
-                executor.submit(process_batch_sync, context, batch, system_prompt, i+1): i
+                executor.submit(process_batch_sync, context, batch, system_prompt, control_taxids, i+1): i
                 for i, batch in enumerate(batches)
             }
             
@@ -174,6 +185,7 @@ def process_batch_sync(
     context: AssetExecutionContext,
     batch: pd.DataFrame,
     system_prompt: str,
+    control_taxids: set,
     batch_num: int
 ) -> List[Dict[str, Any]]:
     """Process a single batch of detections through the LLM synchronously."""
@@ -182,6 +194,10 @@ def process_batch_sync(
     # Prepare batch data for the prompt
     batch_data = []
     for idx, row in batch.iterrows():
+        # Check if this taxid is present in control samples
+        tax_id = str(row.get("tax_id", ""))
+        present_in_controls = tax_id in control_taxids
+        
         # Enhanced detection data structure aligned with the updated prompt
         detection_data = {
             "Taxon": row["name"],
@@ -205,8 +221,9 @@ def process_batch_sync(
                 "CollectionDate": row.get("collection_date", "Unknown"),
                 "SampleType": row.get("sample_type", "Unknown"),
             },
-            "TaxID": row.get("tax_id", ""),
-            "Category": row.get("category", "")
+            "TaxID": tax_id,
+            "Category": row.get("category", ""),
+            "PresentInControls": present_in_controls
         }
         batch_data.append(detection_data)
 
@@ -226,10 +243,14 @@ def process_batch_sync(
                 
             row = batch.iloc[i]
             
+            # Check if this taxid is present in control samples
+            tax_id = str(row["tax_id"])
+            present_in_controls = tax_id in control_taxids
+            
             # Enhanced result extraction based on updated prompt structure
             result = {
                 "sample_name": row["sample_name"],
-                "tax_id": row["tax_id"],
+                "tax_id": tax_id,
                 "taxon": analysis.get("Taxon", row["name"]),
                 "category": row["category"],
                 "final_call": analysis.get("FinalCall", "Ambiguous"),
@@ -239,6 +260,7 @@ def process_batch_sync(
                 "contextual_match": analysis.get("ContextualMatch", "Unknown"),
                 "priority_pathogen": analysis.get("PriorityPathogen", "Unknown"),
                 "priority_pathogen_rationale": analysis.get("PriorityPathogenRationale", ""),
+                "present_in_controls": present_in_controls,
                 "batch_num": batch_num,
             }
             results.append(result)
@@ -249,9 +271,13 @@ def process_batch_sync(
         context.log.error(f"Error processing batch {batch_num}: {str(e)}")
         # For each row in the batch, add a fallback result with error indication
         for _, row in batch.iterrows():
+            # Check if this taxid is present in control samples
+            tax_id = str(row["tax_id"])
+            present_in_controls = tax_id in control_taxids
+            
             results.append({
                 "sample_name": row["sample_name"],
-                "tax_id": row["tax_id"],
+                "tax_id": tax_id,
                 "taxon": row["name"],
                 "category": row["category"],
                 "final_call": "Error",
@@ -261,6 +287,7 @@ def process_batch_sync(
                 "contextual_match": "Unknown",
                 "priority_pathogen": "Unknown",
                 "priority_pathogen_rationale": "",
+                "present_in_controls": present_in_controls,
                 "batch_num": batch_num,
             })
 

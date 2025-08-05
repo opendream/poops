@@ -7,6 +7,7 @@ from .sequencing_summary_metrics import sequencing_summary_metrics
 from .pathogen_classification import pathogen_classification_asset
 from .filter_unknown_pathogens import filter_unknown_pathogens
 from .filter_known_pathogens import filter_known_pathogens
+from .negative_control_data import negative_control_data
 from .ai_decision_known import ai_decision_known
 
 # Import BLAST-related assets
@@ -24,6 +25,7 @@ all_assets = [
     pathogen_classification_asset,
     filter_unknown_pathogens,
     filter_known_pathogens,
+    negative_control_data,
     ai_decision_known,
     contig_blast_executor,
     contig_blast_results_filter,
