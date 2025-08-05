@@ -22,10 +22,10 @@ MAX_BLAST_RESULTS_PER_TAXID = int(os.getenv("MAX_BLAST_RESULTS_PER_TAXID", "1"))
     required_resource_keys={"openai_client"},
     description="Merges BLAST results with unknown pathogen data and processes through AI decision workflow",
 )
-def blast_to_ai_asset(
+def ai_decision_unknown(
     context: AssetExecutionContext,
     contig_blast_results_filter: pd.DataFrame,
-    filtered_unknown_pathogen_asset: pd.DataFrame,
+    filter_unknown_pathogens: pd.DataFrame,
 ) -> pd.DataFrame:
     """
     Merges BLAST results with unknown pathogen data and processes through AI decision workflow.
@@ -47,13 +47,13 @@ def blast_to_ai_asset(
 
     context.log.info(f"Starting unknown pathogen AI workflow")
     context.log.info(f"BLAST results: {len(contig_blast_results_filter)} records")
-    context.log.info(f"Unknown pathogen data: {len(filtered_unknown_pathogen_asset)} records")
+    context.log.info(f"Unknown pathogen data: {len(filter_unknown_pathogens)} records")
 
     if contig_blast_results_filter.empty:
         context.log.warning("No BLAST results available for AI analysis")
         return pd.DataFrame()
 
-    if filtered_unknown_pathogen_asset.empty:
+    if filter_unknown_pathogens.empty:
         context.log.warning("No unknown pathogen data available for merging")
         return pd.DataFrame()
 
@@ -67,7 +67,7 @@ def blast_to_ai_asset(
     # Merge filtered BLAST results with unknown pathogen data (only rows with BLAST results)
     merged_data = merge_blast_with_unknown_pathogen(
         filtered_blast_results,
-        filtered_unknown_pathogen_asset,
+        filter_unknown_pathogens,
         context
     )
 

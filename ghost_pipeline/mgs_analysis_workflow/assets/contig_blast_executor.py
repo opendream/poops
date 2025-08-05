@@ -6,7 +6,7 @@ from dagster import AssetExecutionContext, asset, get_dagster_logger
 
 from ..partitions import batch_partitions
 from ..resources.common_contaminants import is_known_contaminant
-from .filtered_fasta_sequences_asset import filtered_fasta_sequences_asset
+from .filter_contigs_unknown import filter_contigs_unknown
 
 
 @asset(
@@ -17,7 +17,7 @@ from .filtered_fasta_sequences_asset import filtered_fasta_sequences_asset
 )
 def contig_blast_executor(
     context: AssetExecutionContext,
-    filtered_fasta_sequences_asset: Dict[str, str],
+    filter_contigs_unknown: Dict[str, str],
 ) -> pd.DataFrame:
     """
     Execute BLAST searches via REST API and convert results to CSV format.
@@ -37,16 +37,16 @@ def contig_blast_executor(
     """
     logger = get_dagster_logger()
     
-    if not filtered_fasta_sequences_asset:
+    if not filter_contigs_unknown:
         context.log.warning("No filtered FASTA sequences available for BLAST")
         return pd.DataFrame()
     
     # Get the filtered contigs FASTA content
-    if "filtered_contigs" not in filtered_fasta_sequences_asset:
+    if "filtered_contigs" not in filter_contigs_unknown:
         context.log.warning("No filtered_contigs found in FASTA sequences")
         return pd.DataFrame()
     
-    fasta_content = filtered_fasta_sequences_asset["filtered_contigs"]
+    fasta_content = filter_contigs_unknown["filtered_contigs"]
     
     # Count sequences in FASTA
     seq_count = fasta_content.count('>')

@@ -15,7 +15,7 @@ SKIP_BLAST = os.getenv("SKIP_BLAST", "false").lower() == "true"
     io_manager_key="batch_csv_io_manager",
     description="Filters unknown pathogen data based on read count, RPM thresholds, and removes known contaminants",
 )
-def filtered_unknown_pathogen_asset(
+def filter_unknown_pathogens(
     context: AssetExecutionContext, unknown_pathogen_asset: pd.DataFrame
 ) -> pd.DataFrame:
     """

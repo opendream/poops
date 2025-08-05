@@ -20,9 +20,9 @@ SKIP_AI_DECISION = os.getenv("SKIP_AI_DECISION", "false").lower() == "true"
     required_resource_keys={"openai_client"},
     description="Uses OpenAI LLM to classify positive pathogen detections with parallel batch processing",
 )
-def ai_decision(
+def ai_decision_known(
     context: AssetExecutionContext,
-    positive_detection_asset: pd.DataFrame,
+    filter_known_pathogens: pd.DataFrame,
     known_pathogen_asset: pd.DataFrame,
 ) -> pd.DataFrame:
     """
@@ -44,7 +44,7 @@ def ai_decision(
     if SKIP_AI_DECISION:
         context.log.info("SKIP_AI_DECISION is True - skipping AI decision processing")
         # Return the positive detection asset as-is, with required columns for downstream processing
-        result_df = positive_detection_asset.copy()
+        result_df = filter_known_pathogens.copy()
         if 'llm_decision' not in result_df.columns:
             result_df['llm_decision'] = 'Skipped'
         if 'llm_confidence' not in result_df.columns:
@@ -58,7 +58,7 @@ def ai_decision(
         return result_df
 
     context.log.info(
-        f"Starting parallel LLM decision for {len(positive_detection_asset)} positive detections"
+        f"Starting parallel LLM decision for {len(filter_known_pathogens)} positive detections"
     )
 
     # Load the prompt
@@ -67,7 +67,7 @@ def ai_decision(
         system_prompt = f.read()
 
     # Convert tax_id to string for merging
-    positive_detection_asset["tax_id"] = positive_detection_asset["tax_id"].astype(str)
+    filter_known_pathogens["tax_id"] = filter_known_pathogens["tax_id"].astype(str)
 
     # Get configuration from OpenAI resource
     openai_client = context.resources.openai_client
@@ -75,7 +75,7 @@ def ai_decision(
     max_concurrent = openai_client.max_concurrent_requests
 
     # Group detections by pathogen name for intelligent batching
-    grouped_data = positive_detection_asset.groupby('name', group_keys=False)
+    grouped_data = filter_known_pathogens.groupby('name', group_keys=False)
     
     # Collect all groups and sort by group size (process larger groups first)
     pathogen_groups = [(name, group) for name, group in grouped_data]

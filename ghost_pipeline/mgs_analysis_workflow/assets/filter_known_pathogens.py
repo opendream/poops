@@ -10,7 +10,7 @@ from .pathogen_classification import pathogen_classification_asset
     io_manager_key="batch_csv_io_manager",
     description="List of all unique pathogens detected in each sample that have passed the minimum positive inclusion criteria",
 )
-def positive_detection_asset(
+def filter_known_pathogens(
     context: AssetExecutionContext, known_pathogen_asset: pd.DataFrame
 ) -> pd.DataFrame:
     """

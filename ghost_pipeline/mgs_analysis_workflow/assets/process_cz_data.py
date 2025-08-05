@@ -13,7 +13,7 @@ from ..partitions import batch_partitions
     config_schema={"directory_path": str},
     io_manager_key="batch_csv_io_manager",
 )
-def combined_taxonomic_data(context: AssetExecutionContext):
+def process_cz_data(context: AssetExecutionContext):
     directory_path = context.op_config["directory_path"]
     batch_id = context.partition_key
     context.log.info(f"Processing batch {batch_id} in directory: {directory_path}")
@@ -56,7 +56,7 @@ def combined_taxonomic_data(context: AssetExecutionContext):
 
     context.log_event(
         AssetMaterialization(
-            asset_key="combined_taxonomic_data",
+            asset_key="process_cz_data",
             description=f"Combined taxonomic data from {len(dfs)} CSV files",
             metadata={
                 "rows": MetadataValue.int(len(combined_df)),

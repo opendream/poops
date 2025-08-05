@@ -6,7 +6,7 @@ from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
 from ..resources.common_contaminants import is_known_contaminant
-from .filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
+from .filter_unknown_pathogens import filter_unknown_pathogens
 
 # Configuration: Maximum number of contigs to keep per tax_id per sample
 MAX_CONTIGS_PER_TAXID = int(os.getenv("MAX_CONTIGS_PER_TAXID", "3"))
@@ -18,9 +18,9 @@ MAX_CONTIGS_PER_TAXID = int(os.getenv("MAX_CONTIGS_PER_TAXID", "3"))
     required_resource_keys={"taxonomic_data_location"},
     description="Filters FASTA sequences to retain only reads matching filtered unknown pathogen tax_ids and outputs single merged FASTA file",
 )
-def filtered_fasta_sequences_asset(
+def filter_contigs_unknown(
     context: AssetExecutionContext,
-    filtered_unknown_pathogen_asset: pd.DataFrame,
+    filter_unknown_pathogens: pd.DataFrame,
 ) -> Dict[str, str]:
     """
     Filters FASTA sequences based on taxonomic ID matches from filtered unknown pathogen data.
@@ -44,9 +44,9 @@ def filtered_fasta_sequences_asset(
     Returns:
         Dictionary with single key "filtered_contigs" containing merged FASTA content
     """
-    context.log.info(f"Processing {len(filtered_unknown_pathogen_asset)} filtered unknown pathogen records")
+    context.log.info(f"Processing {len(filter_unknown_pathogens)} filtered unknown pathogen records")
 
-    if filtered_unknown_pathogen_asset.empty:
+    if filter_unknown_pathogens.empty:
         context.log.warning("No filtered unknown pathogen data available")
         return {}
 
@@ -61,7 +61,7 @@ def filtered_fasta_sequences_asset(
 
     # Group tax_ids by sample_name from F1
     sample_to_tax_ids = {}
-    for sample_name, group in filtered_unknown_pathogen_asset.groupby('sample_name'):
+    for sample_name, group in filter_unknown_pathogens.groupby('sample_name'):
         tax_ids = set(str(tax_id) for tax_id in group['tax_id'].unique())
         sample_to_tax_ids[sample_name] = tax_ids
         context.log.info(f"Sample {sample_name}: {len(tax_ids)} unique tax_ids")
