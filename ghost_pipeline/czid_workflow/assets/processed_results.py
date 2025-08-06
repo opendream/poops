@@ -2,6 +2,8 @@ import json
 import os
 import re
 import pandas as pd
+import gzip
+import requests
 from dagster import asset, AssetExecutionContext
 from typing import Dict, Any, List, Set, Optional, Union
 
@@ -112,6 +114,52 @@ def check_is_phage(taxid: int, lineage: Dict) -> bool:
     return False
 
 KNOWN_PATHOGENS_SOURCE = "CZ ID Pathogen List"
+LINEAGE_DB_URL = "https://czid-public-references.s3.us-west-2.amazonaws.com/ncbi-indexes-prod/2024-02-06/index-generation-2/versioned-taxid-lineages.csv.gz"
+LINEAGE_DB_CACHE_PATH = "/tmp/versioned-taxid-lineages.csv.gz"
+
+def load_lineage_database(context: AssetExecutionContext) -> pd.DataFrame:
+    """
+    Download and load the NCBI lineage database from S3.
+    Uses local caching to avoid downloading the file repeatedly.
+    
+    Args:
+        context: Dagster execution context for logging
+    
+    Returns:
+        DataFrame with taxid-to-lineage mapping
+    """
+    cache_path = Path(LINEAGE_DB_CACHE_PATH)
+    
+    # Download file if it doesn't exist in cache
+    if not cache_path.exists():
+        context.log.info(f"Downloading lineage database from {LINEAGE_DB_URL}")
+        try:
+            response = requests.get(LINEAGE_DB_URL, stream=True)
+            response.raise_for_status()
+            
+            with open(cache_path, 'wb') as f:
+                for chunk in response.iter_content(chunk_size=8192):
+                    f.write(chunk)
+            context.log.info(f"Downloaded lineage database to {cache_path}")
+        except Exception as e:
+            context.log.error(f"Failed to download lineage database: {str(e)}")
+            raise
+    else:
+        context.log.info(f"Using cached lineage database at {cache_path}")
+    
+    # Load the gzipped CSV file
+    try:
+        with gzip.open(cache_path, 'rt') as f:
+            # Read the CSV with pandas
+            lineage_df = pd.read_csv(f)
+            context.log.info(f"Loaded lineage database with {len(lineage_df)} entries")
+            
+            # Set taxid as index for faster lookups
+            lineage_df.set_index('taxid', inplace=True)
+            return lineage_df
+    except Exception as e:
+        context.log.error(f"Failed to load lineage database: {str(e)}")
+        raise
 
 
 def compute_aggregate_scores(df: pd.DataFrame, context: AssetExecutionContext) -> pd.DataFrame:
@@ -493,6 +541,19 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
         nt_df = df[df['count_type'] == 'NT'].copy()
         nr_df = df[df['count_type'] == 'NR'].copy()
         
+        # Preprocess tax_ids to integers for faster lookup
+        # Convert known_pathogens to a set of integers (if it's not already)
+        known_pathogens_int = set(known_pathogens)
+        
+        # Load lineage database
+        lineage_db = None
+        try:
+            lineage_db = load_lineage_database(context)
+            context.log.info(f"Successfully loaded lineage database with {len(lineage_db)} entries")
+        except Exception as e:
+            context.log.error(f"Failed to load lineage database, will use legacy approach: {str(e)}")
+            lineage_db = None
+        
         # Process the data to handle species without genera
         # This mirrors Ruby's handling of "fake genera" for species without genus
         merged_df = handle_missing_genera(merged_df, context)
@@ -518,53 +579,128 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
             nt_row = nt_df[nt_df['tax_id'] == tax_id]
             nr_row = nr_df[nr_df['tax_id'] == tax_id]
             
-            # Get taxonomy information
-            lineage = row.get('lineage', {})
-            
-            # Extract category (superkingdom) info from lineage using the CATEGORIES mapping
-            superkingdom_taxid = None
-            if isinstance(lineage, dict):
-                # Try to get superkingdom_taxid and convert to int
-                try:
-                    superkingdom_id_raw = lineage.get('superkingdom_taxid')
-                    if superkingdom_id_raw is not None:
-                        superkingdom_taxid = int(superkingdom_id_raw)
-                except (ValueError, TypeError):
-                    pass
-            
-            # Always use CATEGORIES mapping, with a default of "uncategorized"
-            category = CATEGORIES.get(superkingdom_taxid, CATEGORIES[None])
-            
-            # Check for is_phage: first check if it's already set in the row data
+            # Get taxonomy information from lineage database if available
+            name = ""
+            common_name = ""
+            category = CATEGORIES[None]  # Default to uncategorized
             is_phage = False
-            if 'is_phage' in row and row['is_phage'] == 1:
-                is_phage = True
-            else:
-                # Otherwise check based on taxid and lineage
-                is_phage = check_is_phage(tax_id, lineage)
             
-            # Ensure name is properly populated
-            name = row.get('name', '')
-            if (not name or name == '') and isinstance(lineage, dict):
-                # Try to get name from lineage based on tax_level
-                if row['tax_level'] == 1:  # Species
-                    species_name = lineage.get('species_name', '')
-                    if species_name:
-                        name = species_name
-                    # Try to build from genus and species if name is still empty
-                    if not name and lineage.get('genus_name'):
-                        name = f"{lineage.get('genus_name')} {lineage.get('species')}"
-                elif row['tax_level'] == 2:  # Genus
-                    genus_name = lineage.get('genus_name', '')
-                    if genus_name:
-                        name = genus_name
+            # Try to get tax_id as integer for lookup
+            try:
+                tax_id_int = int(tax_id)
+                
+                if lineage_db is not None and tax_id_int in lineage_db.index:
+                    # Get lineage info from database
+                    lineage_entry = lineage_db.loc[tax_id_int]
+                    
+                    # Get name based on tax_level
+                    if tax_level == 1:  # Species level
+                        name = lineage_entry['species_name'] if 'species_name' in lineage_entry and pd.notna(lineage_entry['species_name']) else ''
+                    elif tax_level == 2:  # Genus level
+                        name = lineage_entry['genus_name'] if 'genus_name' in lineage_entry and pd.notna(lineage_entry['genus_name']) else ''
+                    else:
+                        # For other levels, use the most specific name available
+                        name = ''
+                        for level in ['species', 'genus', 'family', 'order', 'class', 'phylum', 'kingdom', 'superkingdom']:
+                            level_key = f'{level}_name'
+                            if level_key in lineage_entry and pd.notna(lineage_entry[level_key]):
+                                name = lineage_entry[level_key]
+                                break
+                    
+                    # Get common name if available
+                    common_name = lineage_entry['common_name'] if 'common_name' in lineage_entry and pd.notna(lineage_entry['common_name']) else ''
+                    
+                    # Determine category from superkingdom
+                    superkingdom_taxid = None
+                    try:
+                        if 'superkingdom_taxid' in lineage_entry and pd.notna(lineage_entry['superkingdom_taxid']):
+                            superkingdom_taxid_str = lineage_entry['superkingdom_taxid']
+                            if superkingdom_taxid_str != '':
+                                superkingdom_taxid = int(superkingdom_taxid_str)
+                                category = CATEGORIES.get(superkingdom_taxid, CATEGORIES[None])
+                    except (ValueError, TypeError):
+                        pass
+                        
+                    # Check if it's a phage
+                    # 1. Check if in phage tax IDs
+                    if tax_id_int in PHAGE_TAXIDS:
+                        is_phage = True
+                    # 2. Check if family is in phage families
+                    elif 'family_taxid' in lineage_entry and pd.notna(lineage_entry['family_taxid']):
+                        try:
+                            family_taxid = int(lineage_entry['family_taxid'])
+                            if family_taxid in PHAGE_FAMILIES_TAXIDS:
+                                is_phage = True
+                        except (ValueError, TypeError):
+                            pass
+                    # 3. Check for phage in names
+                    else:
+                        # Check name field
+                        if isinstance(name, str) and 'phage' in name.lower():
+                            is_phage = True
+                        # Check species_name
+                        elif 'species_name' in lineage_entry and pd.notna(lineage_entry['species_name']) and 'phage' in str(lineage_entry['species_name']).lower():
+                            is_phage = True
+                        # Check genus_name
+                        elif 'genus_name' in lineage_entry and pd.notna(lineage_entry['genus_name']) and 'phage' in str(lineage_entry['genus_name']).lower():
+                            is_phage = True
+                        # Check family_name
+                        elif 'family_name' in lineage_entry and pd.notna(lineage_entry['family_name']):
+                            family_name_str = str(lineage_entry['family_name']).lower()
+                            if 'phage' in family_name_str or 'viridae' in family_name_str:
+                                is_phage = True
+                else:
+                    # Fallback to legacy method if not in lineage database
+                    lineage = row.get('lineage', {})
+                    
+                    # Extract category (superkingdom) info from lineage using the CATEGORIES mapping
+                    superkingdom_taxid = None
+                    if isinstance(lineage, dict):
+                        try:
+                            superkingdom_id_raw = lineage.get('superkingdom_taxid')
+                            if superkingdom_id_raw is not None:
+                                superkingdom_taxid = int(superkingdom_id_raw)
+                        except (ValueError, TypeError):
+                            pass
+                    
+                    # Always use CATEGORIES mapping, with a default of "uncategorized"
+                    category = CATEGORIES.get(superkingdom_taxid, CATEGORIES[None])
+                    
+                    # Check for is_phage: first check if it's already set in the row data
+                    if 'is_phage' in row and row['is_phage'] == 1:
+                        is_phage = True
+                    else:
+                        # Otherwise check based on taxid and lineage
+                        is_phage = check_is_phage(tax_id, lineage)
+                    
+                    # Ensure name is properly populated
+                    name = row.get('name', '')
+                    if (not name or name == '') and isinstance(lineage, dict):
+                        # Try to get name from lineage based on tax_level
+                        if row['tax_level'] == 1:  # Species
+                            species_name = lineage.get('species_name', '')
+                            if species_name:
+                                name = species_name
+                            # Try to build from genus and species if name is still empty
+                            if not name and lineage.get('genus_name'):
+                                name = f"{lineage.get('genus_name')} {lineage.get('species')}"
+                        elif row['tax_level'] == 2:  # Genus
+                            genus_name = lineage.get('genus_name', '')
+                            if genus_name:
+                                name = genus_name
+                                
+                    common_name = row.get('common_name', '')
+            except (ValueError, TypeError) as e:
+                context.log.warning(f"Error processing tax_id {tax_id}: {str(e)}")
+                name = row.get('name', '')
+                common_name = row.get('common_name', '')
             
             # Add debugging info
-            if not name or name == '':
-                context.log.debug(f"Missing name for tax_id={tax_id}, tax_level={row['tax_level']}, lineage={lineage}")
+            if name == '' or not isinstance(name, str) or pd.isna(name):
+                context.log.debug(f"Missing name for tax_id={tax_id}, tax_level={row['tax_level']}")
                 
-            if category == 'uncategorized' and isinstance(lineage, dict):
-                context.log.debug(f"Uncategorized category for tax_id={tax_id}, superkingdom_taxid={superkingdom_taxid}, lineage={lineage}")
+            if category == 'uncategorized':
+                context.log.debug(f"Uncategorized category for tax_id={tax_id}")
             
             # If is a phage, log it for debugging
             if is_phage:
@@ -575,7 +711,7 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
                 'tax_level': row['tax_level'],
                 'genus_tax_id': row.get('genus_taxid', ''),
                 'name': name,
-                'common_name': row.get('common_name', ''),
+                'common_name': common_name,
                 'category': category,
                 'is_phage': is_phage,
                 'agg_score': 0,  # Will calculate after processing all rows
@@ -670,9 +806,10 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
                                                               'bg_mean', 'bg_stdev', 'bg_mean_mass_normalized',
                                                               'bg_stdev_mass_normalized']})
             
-            # Flag known pathogens - ensure tax_id is converted to integer for comparison
+            # Flag known pathogens - use preprocessed int comparison
             try:
-                if int(tax_id) in known_pathogens:
+                tax_id_int = int(tax_id)
+                if tax_id_int in known_pathogens_int:
                     summary_row['known_pathogen'] = 1
                     context.log.debug(f"Flagged tax_id {tax_id} as known pathogen")
                 else:
@@ -950,11 +1087,6 @@ def process_sequencing_summary(validate_input_path: str, fastp_json_path: str, o
     except Exception as e:
         context.log.error(f"Error processing sequencing summary for {run_id}: {str(e)}")
         raise
-        
-        # Read fastp JSON for QC metrics if available
-        # Handle possible list path for fastp_json_path
-        if isinstance(fastp_json_path, list) and fastp_json_path:
-            fastp_json_path = fastp_json_path[0]  # Take first path
             
         if fastp_json_path and isinstance(fastp_json_path, str) and os.path.exists(fastp_json_path):
             with open(fastp_json_path, 'r') as f:
