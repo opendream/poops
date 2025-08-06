@@ -191,11 +191,14 @@ def process_batch_sync(
     """Process a single batch of detections through the LLM synchronously."""
     results = []
 
+    # Convert tax_id column to string once before the loop
+    batch["tax_id_str"] = batch["tax_id"].astype(str)
+    
     # Prepare batch data for the prompt
     batch_data = []
     for idx, row in batch.iterrows():
-        # Check if this taxid is present in control samples
-        tax_id = str(row.get("tax_id", ""))
+        # Check if this taxid is present in control samples - using pre-converted string
+        tax_id = row["tax_id_str"]
         present_in_controls = tax_id in control_taxids
         
         # Enhanced detection data structure aligned with the updated prompt
@@ -243,8 +246,8 @@ def process_batch_sync(
                 
             row = batch.iloc[i]
             
-            # Check if this taxid is present in control samples
-            tax_id = str(row["tax_id"])
+            # Check if this taxid is present in control samples - using pre-converted string
+            tax_id = row["tax_id_str"]
             present_in_controls = tax_id in control_taxids
             
             # Enhanced result extraction based on updated prompt structure
@@ -271,8 +274,8 @@ def process_batch_sync(
         context.log.error(f"Error processing batch {batch_num}: {str(e)}")
         # For each row in the batch, add a fallback result with error indication
         for _, row in batch.iterrows():
-            # Check if this taxid is present in control samples
-            tax_id = str(row["tax_id"])
+            # Check if this taxid is present in control samples - using pre-converted string
+            tax_id = row["tax_id_str"]
             present_in_controls = tax_id in control_taxids
             
             results.append({
