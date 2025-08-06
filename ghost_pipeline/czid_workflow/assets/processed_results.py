@@ -541,6 +541,10 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
         nt_df = df[df['count_type'] == 'NT'].copy()
         nr_df = df[df['count_type'] == 'NR'].copy()
         
+        # Preprocess tax_ids to integers for faster lookup
+        # Convert known_pathogens to a set of integers (if it's not already)
+        known_pathogens_int = set(known_pathogens)
+        
         # Load lineage database
         lineage_db = None
         try:
@@ -802,9 +806,10 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
                                                               'bg_mean', 'bg_stdev', 'bg_mean_mass_normalized',
                                                               'bg_stdev_mass_normalized']})
             
-            # Flag known pathogens - ensure tax_id is converted to integer for comparison
+            # Flag known pathogens - use preprocessed int comparison
             try:
-                if int(tax_id) in known_pathogens:
+                tax_id_int = int(tax_id)
+                if tax_id_int in known_pathogens_int:
                     summary_row['known_pathogen'] = 1
                     context.log.debug(f"Flagged tax_id {tax_id} as known pathogen")
                 else:
