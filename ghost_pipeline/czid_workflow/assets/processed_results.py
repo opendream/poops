@@ -591,27 +591,29 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
                     
                     # Get name based on tax_level
                     if tax_level == 1:  # Species level
-                        name = lineage_entry.get('species_name', '')
+                        name = lineage_entry['species_name'] if 'species_name' in lineage_entry and pd.notna(lineage_entry['species_name']) else ''
                     elif tax_level == 2:  # Genus level
-                        name = lineage_entry.get('genus_name', '')
+                        name = lineage_entry['genus_name'] if 'genus_name' in lineage_entry and pd.notna(lineage_entry['genus_name']) else ''
                     else:
                         # For other levels, use the most specific name available
+                        name = ''
                         for level in ['species', 'genus', 'family', 'order', 'class', 'phylum', 'kingdom', 'superkingdom']:
-                            level_name = lineage_entry.get(f'{level}_name', '')
-                            if level_name:
-                                name = level_name
+                            level_key = f'{level}_name'
+                            if level_key in lineage_entry and pd.notna(lineage_entry[level_key]):
+                                name = lineage_entry[level_key]
                                 break
                     
                     # Get common name if available
-                    common_name = lineage_entry.get('common_name', '')
+                    common_name = lineage_entry['common_name'] if 'common_name' in lineage_entry and pd.notna(lineage_entry['common_name']) else ''
                     
                     # Determine category from superkingdom
                     superkingdom_taxid = None
                     try:
-                        superkingdom_taxid_str = lineage_entry.get('superkingdom_taxid', None)
-                        if superkingdom_taxid_str is not None and superkingdom_taxid_str != '':
-                            superkingdom_taxid = int(superkingdom_taxid_str)
-                            category = CATEGORIES.get(superkingdom_taxid, CATEGORIES[None])
+                        if 'superkingdom_taxid' in lineage_entry and pd.notna(lineage_entry['superkingdom_taxid']):
+                            superkingdom_taxid_str = lineage_entry['superkingdom_taxid']
+                            if superkingdom_taxid_str != '':
+                                superkingdom_taxid = int(superkingdom_taxid_str)
+                                category = CATEGORIES.get(superkingdom_taxid, CATEGORIES[None])
                     except (ValueError, TypeError):
                         pass
                         
@@ -620,7 +622,7 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
                     if tax_id_int in PHAGE_TAXIDS:
                         is_phage = True
                     # 2. Check if family is in phage families
-                    elif 'family_taxid' in lineage_entry:
+                    elif 'family_taxid' in lineage_entry and pd.notna(lineage_entry['family_taxid']):
                         try:
                             family_taxid = int(lineage_entry['family_taxid'])
                             if family_taxid in PHAGE_FAMILIES_TAXIDS:
@@ -628,14 +630,21 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
                         except (ValueError, TypeError):
                             pass
                     # 3. Check for phage in names
-                    elif (
-                        ('phage' in str(name).lower()) or
-                        ('phage' in str(lineage_entry.get('species_name', '')).lower()) or
-                        ('phage' in str(lineage_entry.get('genus_name', '')).lower()) or
-                        ('phage' in str(lineage_entry.get('family_name', '')).lower()) or
-                        ('viridae' in str(lineage_entry.get('family_name', '')).lower())
-                    ):
-                        is_phage = True
+                    else:
+                        # Check name field
+                        if isinstance(name, str) and 'phage' in name.lower():
+                            is_phage = True
+                        # Check species_name
+                        elif 'species_name' in lineage_entry and pd.notna(lineage_entry['species_name']) and 'phage' in str(lineage_entry['species_name']).lower():
+                            is_phage = True
+                        # Check genus_name
+                        elif 'genus_name' in lineage_entry and pd.notna(lineage_entry['genus_name']) and 'phage' in str(lineage_entry['genus_name']).lower():
+                            is_phage = True
+                        # Check family_name
+                        elif 'family_name' in lineage_entry and pd.notna(lineage_entry['family_name']):
+                            family_name_str = str(lineage_entry['family_name']).lower()
+                            if 'phage' in family_name_str or 'viridae' in family_name_str:
+                                is_phage = True
                 else:
                     # Fallback to legacy method if not in lineage database
                     lineage = row.get('lineage', {})
@@ -683,7 +692,7 @@ def process_taxon_counts_to_sample_taxon(taxon_counts_path: str, context: AssetE
                 common_name = row.get('common_name', '')
             
             # Add debugging info
-            if not name or name == '':
+            if name == '' or not isinstance(name, str) or pd.isna(name):
                 context.log.debug(f"Missing name for tax_id={tax_id}, tax_level={row['tax_level']}")
                 
             if category == 'uncategorized':
