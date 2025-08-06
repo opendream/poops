@@ -1,18 +1,18 @@
-# GHOST pipeline
+# GHOST
+
+GHOST (no acronym we just like the name) is a next-generation metagenomic sequencing pipeline designed to detect, classify, and report on pathogens in environmental and clinical samples.
 
 ## Overview
 
-GHOST pipeline is a next-generation metagenomic sequencing pipeline designed to detect, classify, and report on pathogens in environmental and clinical samples. 
-
-The pipeline contains 3 packages which are managed by the opensource data orchestration tool [Dagster](https://docs.dagster.io/). All packages can be executed independently or in tandem. 
+The pipeline contains 3 packages which are managed by the opensource data orchestration tool [Dagster](https://docs.dagster.io/). All packages can be executed independently or together. 
 
 1. `czid_workflow`: performs a local execution of CZID's [short-read MNGS workflow](https://github.com/chanzuckerberg/czid-workflows/blob/main/workflows/short-read-mngs/README.md).
-   - input: paired-end Illumina sequencing FASTA/Q files
-   - output: taxon classifications, contigs, summary files.
+- input => paired-end Illumina sequencing FASTA/Q files
+- output => taxon classifications, contigs, summary files.
 
 2.  `mgs_analysis_workflow`: enriches output from czid_workflow and performs downstream analysis.
-   - input: all output files from czid_workflow
-   - output: pathogen identifications via Virus Host DB, LLM-enhanced pathogen detections, final user-friendly summary report.
+- input => all output files from czid_workflow
+- output => pathogen identifications via Virus Host DB, LLM-enhanced pathogen detections, final user-friendly summary report.
            
 3.  `blast_api`: optional Node.js service for automated BLAST confirmation of ambiguous pathogen detections.
 
@@ -93,16 +93,27 @@ ghost_pipeline/
 
 ## Configuration
 
-The following environment variables control the pipeline's behavior:
+The following environment variables (.env) control the pipeline's behavior:
 
-- `MGS_MONITORING_DIR`: Directory to monitor for new sequencing data
-- `MGS_OUTPUT_DIR`: Directory for processed outputs and reports
-- `OPENAI_API_KEY`: Your OpenAI API key for LLM integration
-- `LLM_TESTING_MODE`: Set to 'true' to use mock LLM responses for testing
+### czid_workflow
+- `FASTQ_INPUT_DIR`: Directory to monitor for new paired end Illumina FASTA files
+- `FASTQ_OUTPUT_DIR`: Directory for output from czid workflow
 - `CZID_WORKFLOWS_PATH`: Path to the czid-workflows repository clone (required for CZID integration)
 - `MINIWDL_STORAGE_DIR`: Storage directory for miniwdl cache and intermediate files
 - `MINIWDL_TIMEOUT`: Timeout in seconds for miniwdl execution (default: 3600)
+
+### mgs_analysis_workflow
+- `MGS_MONITORING_DIR`: Directory to monitor for new sequencing data
+- `MGS_OUTPUT_DIR`: Directory for processed outputs and reports
+
+### execution options
 - Database configuration (if using PostgreSQL)
+- `OPENAI_API_KEY`: Your OpenAI API key for LLM integration
+- `LLM_TESTING_MODE`: Set to 'true' to limit to 10 API calls. 
+- `SKIP_AI_DECISION`: Set to 'true' to skip LLM API 
+- `SKIP_REPORT_GENERATION`: Set to 'true' to skip PDF report generation
+- `SKIP_BLAST`: Set to 'true' to skip BLAST
+
 
 ## Execution
 
@@ -118,24 +129,21 @@ The following environment variables control the pipeline's behavior:
    Open http://localhost:3000 in your browser
 
 3. **Launch Jobs**:
-   Navigate to the "Jobs" tab and launch the czid_workflow or mgs_analysis_workflow.
+   Navigate to the "Automation" tab and launch the czid_workflow or mgs_analysis_workflow via the sensors. When files are detected in the configured directories, they're automatically processed. 
 
 ## Pipeline Workflow
 
 1. **Data Ingestion**: Monitors for new FASTQ data and ingests it into the pipeline
 2. **CZID Processing**: Processes raw reads through the CZID metagenomic pipeline
 3. **Taxonomic Classification**: Identifies and classifies potential pathogens
-4. **Contaminant Filtering**: Removes known laboratory and environmental contaminants
+4. **Reference Matching**: Compares identified taxa with virus-host reference databases
 5. **BLAST Analysis**: Performs BLAST searches on filtered contigs for confirmation
-6. **Confidence Assessment**: Evaluates detections with multi-level confidence scoring
-7. **Reference Matching**: Compares identified taxa with virus-host reference databases
-8. **AI-Enhanced Analysis**: Uses LLMs to validate and enrich detection results
-9. **Report Generation**: Creates comprehensive reports with insights and recommendations
+6. **AI-Enhanced Analysis**: Uses LLMs to validate and enrich detection results
+7. **Report Generation**: Creates comprehensive reports with insights and recommendations
 
 ## Outputs
 
-- **CSV Reports**: Detailed tabular data on all detections
-- **Markdown Reports**: Human-readable analysis reports
+- **CSV Reports**: Detailed tabular data on all pathogen detections
 - **PDF Reports**: Publication-ready reports for distribution
 - **Metadata**: Execution metadata and performance metrics
 
@@ -169,37 +177,6 @@ The `czid_workflow` package provides direct integration with the Chan Zuckerberg
    export CZID_WORKFLOWS_PATH=/path/to/czid-workflows
    export MINIWDL_STORAGE_DIR=/path/to/storage/directory
    ```
-
-### Running CZID Workflows
-
-The pipeline integrates CZID workflows in the following ways:
-
-1. **Automatic FASTQ Detection**:
-   - The `fastq_run_detector` sensor monitors a specified directory for new FASTQ files
-   - When paired-end FASTQ files are detected, they're automatically processed
-
-2. **Manual Processing**:
-   ```bash
-   cd ghost_pipeline
-   poetry run dagster job execute fastq_processing_job -c '{"ops": {"czid_workflow_results": {"config": {"run_id": "your_run_id"}}}}'
-   ```
-
-3. **WDL Execution Steps**:
-   The short-read-mngs workflow performs these steps:
-   - **Host Filtering**: Removes host DNA sequences
-   - **Non-Host Alignment**: Aligns remaining reads against reference databases
-   - **Post-Processing**: Performs taxonomic assignment and abundance estimation
-   - **Reporting**: Generates summary statistics and visualizations
-
-4. **Workflow Configuration**:
-   - The default configuration is set to process all reads without subsampling
-   - Output includes full taxonomic classification and statistical analysis
-
-5. **Accessing Results**:
-   - Processed results are available through the `processed_results` asset
-   - These are automatically integrated with the downstream GHOST pipeline
-   
-For more detailed information on the CZID workflows, refer to the [CZID Workflows Documentation](https://github.com/chanzuckerberg/czid-workflows/blob/main/workflows/short-read-mngs/README.md).
 
 ## Documentation
 
