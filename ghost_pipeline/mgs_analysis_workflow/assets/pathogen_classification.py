@@ -1,6 +1,6 @@
 import pandas as pd
 from dagster import multi_asset, AssetOut, AssetExecutionContext
-from .filtered_species_data import filtered_species_data
+from .filter_taxon_data import filter_taxon_data
 from .virus_host_database import virus_host_lookup
 from ..partitions import batch_partitions
 
@@ -20,7 +20,7 @@ from ..partitions import batch_partitions
 )
 def pathogen_classification_asset(
     context: AssetExecutionContext,
-    filtered_species_data: pd.DataFrame,
+    filter_taxon_data: pd.DataFrame,
     virus_host_lookup: pd.DataFrame
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
@@ -39,11 +39,11 @@ def pathogen_classification_asset(
     Returns:
         Tuple of (known_pathogen_df, unknown_pathogen_df)
     """
-    context.log.info(f"Starting pathogen classification for {len(filtered_species_data)} records")
+    context.log.info(f"Starting pathogen classification for {len(filter_taxon_data)} records")
     context.log.info(f"Reference database contains {len(virus_host_lookup)} virus entries")
     
     # Convert tax_id columns to string for consistent merging
-    filtered_data = filtered_species_data.copy()
+    filtered_data = filter_taxon_data.copy()
     lookup_data = virus_host_lookup.copy()
     
     # Ensure tax_id columns are strings

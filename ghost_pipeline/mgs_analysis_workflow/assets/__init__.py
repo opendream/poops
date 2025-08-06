@@ -1,32 +1,34 @@
 # Import the renamed asset
-from .combined_taxonomic_data import combined_taxonomic_data
-from .filtered_species_data import filtered_species_data
+from .process_cz_data import process_cz_data
+from .filter_taxon_data import filter_taxon_data
 from .sequencing_summary_metrics import sequencing_summary_metrics
 
 # Import pathogen classification assets
 from .pathogen_classification import pathogen_classification_asset
-from .filtered_unknown_pathogen_asset import filtered_unknown_pathogen_asset
-from .positive_detection_asset import positive_detection_asset
-from .ai_decision import ai_decision
+from .filter_unknown_pathogens import filter_unknown_pathogens
+from .filter_known_pathogens import filter_known_pathogens
+from .negative_control_data import negative_control_data
+from .ai_decision_known import ai_decision_known
 
 # Import BLAST-related assets
 from .contig_blast_executor import contig_blast_executor
 from .contig_blast_results_filter import contig_blast_results_filter
-from .blast_to_ai_asset import blast_to_ai_asset
+from .ai_decision_unknown import ai_decision_unknown
 
 # Import report generation asset
 from .report_generator import report_generator
 
 all_assets = [
-    combined_taxonomic_data,
+    process_cz_data,
     sequencing_summary_metrics,
-    filtered_species_data,
+    filter_taxon_data,
     pathogen_classification_asset,
-    filtered_unknown_pathogen_asset,
-    positive_detection_asset,
-    ai_decision,
+    filter_unknown_pathogens,
+    filter_known_pathogens,
+    negative_control_data,
+    ai_decision_known,
     contig_blast_executor,
     contig_blast_results_filter,
-    blast_to_ai_asset,
+    ai_decision_unknown,
     report_generator,
 ]

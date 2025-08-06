@@ -2,12 +2,12 @@ import pandas as pd
 from dagster import asset
 
 from ..partitions import batch_partitions
-from .combined_taxonomic_data import combined_taxonomic_data
+from .process_cz_data import process_cz_data
 from .sequencing_summary_metrics import sequencing_summary_metrics
 
 
 @asset(partitions_def=batch_partitions, io_manager_key="batch_csv_io_manager")
-def filtered_species_data(context, combined_taxonomic_data, sequencing_summary_metrics):
+def filter_taxon_data(context, process_cz_data, sequencing_summary_metrics):
     """
     Filter merged taxonomic data for species-level results with quality and metadata criteria.
     Incorporates sequencing QC metrics to filter out low quality samples.
@@ -23,15 +23,15 @@ def filtered_species_data(context, combined_taxonomic_data, sequencing_summary_m
         )
 
         # Fallback to original filtering if metrics are not available
-        species_data = combined_taxonomic_data[
-            (combined_taxonomic_data["tax_level"] == 1)
+        species_data = process_cz_data[
+            (process_cz_data["tax_level"] == 1)
             & (
-                (combined_taxonomic_data["nt_rpm"] >= 1)
-                | (combined_taxonomic_data["nr_rpm"] >= 1)
-                | (combined_taxonomic_data["nt_count"] >= 3)
+                (process_cz_data["nt_rpm"] >= 1)
+                | (process_cz_data["nr_rpm"] >= 1)
+                | (process_cz_data["nt_count"] >= 3)
             )
-            & (combined_taxonomic_data["nt_alignment_length"] > 50)
-            & (combined_taxonomic_data["is_phage"] == False)
+            & (process_cz_data["nt_alignment_length"] > 50)
+            & (process_cz_data["is_phage"] == False)
         ]
     else:
         # Merge taxonomic data with QC metrics
@@ -39,11 +39,11 @@ def filtered_species_data(context, combined_taxonomic_data, sequencing_summary_m
             f"before Sequencing metrics columns: {sequencing_summary_metrics.columns.tolist()}"
         )
         context.log.info(
-            f"before combined_taxonomic_data columns: {combined_taxonomic_data.columns.tolist()}"
+            f"before process_cz_data columns: {process_cz_data.columns.tolist()}"
         )
 
         merged_with_qc = pd.merge(
-            combined_taxonomic_data,
+            process_cz_data,
             sequencing_summary_metrics[["sample_name", 
                                         "total_reads", 
                                         "water_control",
@@ -77,7 +77,7 @@ def filtered_species_data(context, combined_taxonomic_data, sequencing_summary_m
             f"Sequencing metrics columns: {sequencing_summary_metrics.columns.tolist()}"
         )
         context.log.info(
-            f"combined_taxonomic_data columns: {combined_taxonomic_data.columns.tolist()}"
+            f"process_cz_data columns: {process_cz_data.columns.tolist()}"
         )
 
         # Apply enhanced filtering with QC metrics
@@ -92,7 +92,7 @@ def filtered_species_data(context, combined_taxonomic_data, sequencing_summary_m
         ]
 
         context.log.info(
-            f"Filtered {len(species_data)} records from {len(combined_taxonomic_data)} after applying QC filters"
+            f"Filtered {len(species_data)} records from {len(process_cz_data)} after applying QC filters"
         )
 
     return species_data

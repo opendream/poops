@@ -114,7 +114,7 @@ def taxonomic_sampling_detector(
                     partition_key=dir_name,
                     run_config={
                         "ops": {
-                            "combined_taxonomic_data": {
+                            "process_cz_data": {
                                 "config": {"directory_path": dir_path}
                             },
                             "sequencing_summary_metrics": {
