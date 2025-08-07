@@ -1,166 +1,121 @@
-# VIRAL PATHOGEN ASSESSMENT PROTOCOL
+# MICROBE PRESENCE ASSESSMENT PROTOCOL
 
 ==================================================================
-🔍 CRITICAL INSTRUCTION: CHECK present_in_controls COLUMN FIRST 🔍
+🔍 STEP 1: CHECK `present_in_controls` COLUMN FIRST 🔍
 ==================================================================
-- `present_in_controls = TRUE` → High contamination probability
-- `present_in_controls = FALSE` → Lower contamination probability
-- This is THE MOST IMPORTANT factor in your assessment
+- `present_in_controls = TRUE` → Possible background signal or contamination
+- `present_in_controls = FALSE` → More reliable detection
 ==================================================================
 
 ## TASK SUMMARY
-You are evaluating metagenomic sequencing results to determine if detected viral taxa represent true pathogens or contamination.
+You are analyzing metagenomic sequencing data to determine whether a detected microbe is **likely present** in a biological sample, **not present**, or **ambiguous**, based on evidence strength and control comparison.
+
+⚠️ This assessment is **not a diagnosis** and does not involve threat, pathogenicity, or risk classification.
 
 ## CONTEXT
-- You are analyzing results from the Known Pathogen Workflow of the GHOST metagenomic pipeline
-- All samples have passed initial quality filters including:
-  * Minimum read support (NT/NR ≥ 1 RPM or NT ≥ 3 reads or ≥ 1 contig)
-  * Statistical significance (Z-score ≥ 1)
-  * Alignment quality (length ≥ 50bp, identity ≥ 85%, E-value ≤ 10^-5)
-  * Sufficient sequencing depth (≥ 1M reads per sample)
-- Each row represents one viral taxon detected in one sample
-- The `present_in_controls` value is your primary contamination indicator
+- Data is generated from a metagenomic pipeline with quality filters applied:
+  * NT/NR ≥ 1 RPM or ≥ 3 reads or ≥ 1 contig
+  * Z-score ≥ 1
+  * Alignment: ≥ 50bp, ≥ 85% identity, E-value ≤ 1e-5
+- Each row = one microbial taxon in one sample
 
-## INPUT DATA STRUCTURE
+## INPUT COLUMNS
+### PRIMARY ASSESSMENT
+| Column | Description | Values |
+|--------|-------------|--------|
+| `present_in_controls` | Detected in negative control? | TRUE / FALSE |
 
-### PRIMARY ASSESSMENT COLUMN:
-| Column | Description | Values | Interpretation |
-|--------|-------------|--------|----------------|
-| `present_in_controls` | Detection in water controls | TRUE/FALSE | TRUE = likely contamination |
-
-### TAXONOMIC DATA:
+### SEQUENCING EVIDENCE
 | Column | Description |
 |--------|-------------|
-| `name` or `tax_id` | Species/genus identification |
+| `nt_count`, `nt_rpm`, `nt_contigs` | Nucleotide read metrics |
+| `nr_count`, `nr_rpm`, `nr_contigs` | Protein read metrics |
+| `nt_z_score` | Signal vs background |
 
-### SEQUENCING EVIDENCE:
+### ALIGNMENT QUALITY
 | Column | Description |
 |--------|-------------|
-| `nt_count` | Number of nucleotide reads |
-| `nt_rpm` | NT reads per million |
-| `nt_contigs` | Number of assembled contigs |
-| `nr_count` | Number of protein reads |
-| `nr_rpm` | NR reads per million |
-| `nr_contigs` | Number of protein contigs |
-| `nt_z_score` | Statistical confidence above background |
+| `nt_percent_identity` | Alignment identity (%) |
+| `nt_alignment_length` | Alignment length (bp) |
+| `nt_e_value` | Match significance (E-value) |
 
-### ALIGNMENT QUALITY:
-| Column | Description |
-|--------|-------------|
-| `nt_percent_identity` | Sequence similarity percentage |
-| `nt_alignment_length` | Length of aligned sequence |
-| `nt_e_value` | Statistical significance of match |
+### CONTEXTUAL INFO (Optional)
+- Host species (e.g., Gallus gallus, Sus scrofa, human)
+- Collection date, geography
 
-### CONTEXTUAL DATA (IF PROVIDED):
-- Sample type
-- Collection location
-- Host species (Gallus gallus, Sus scrofa, or Humans)
-- Collection date
+## DECISION FLOW
 
-## ASSESSMENT PROTOCOL
-
-### YOUR TASK
-1. CHECK `present_in_controls` value first (TRUE/FALSE)
-2. Evaluate detection confidence (read counts, alignment quality)
-3. Assess contextual relevance (host compatibility, BSL level)
-4. Classify as: "True Positive", "False Positive", or "Ambiguous"
-
-### REQUIRED PROCESS
-```
-STEP 1: Check present_in_controls (TRUE or FALSE)
-STEP 2: Evaluate sequencing evidence
-STEP 3: Assess contextual relevance
-STEP 4: Make final classification
-```
-
-### DECISION FLOWCHART
 ```
 present_in_controls = TRUE?
 │
-├── YES → High contamination risk
+├── YES → Possible contamination
 │         │
-│         └── Strong evidence of pathogenicity despite presence in controls?
-│             ├── YES → "Ambiguous" or "True Positive" with justification
-│             └── NO  → "False Positive"
+│         └── Is sequencing evidence strong?
+│             ├── YES → "Ambiguous" or "Present" with justification
+│             └── NO  → "Not Detected"
 │
 └── NO → Lower contamination risk
          │
          └── Sufficient sequencing evidence and contextual relevance?
-             ├── YES → "True Positive" 
-             └── NO  → "Ambiguous" or "False Positive"
+             ├── YES → "Present" 
+             └── NO  → "Ambiguous" or "Not Detected"
 ```
+
 
 ## EVALUATION CRITERIA
 
-### 1️⃣ CONTAMINATION ASSESSMENT (PRIMARY)
-| Factor | Strong Evidence | Weak Evidence |
-|--------|----------------|---------------|
+### 🧪 CONTAMINATION ASSESSMENT
+| Factor | Strong | Weak |
+|--------|--------|------|
 | present_in_controls | FALSE | TRUE |
-| Z-score | ≥ 1 | < 1 |
-| Known contaminant | No | Yes |
+| nt_z_score | ≥ 1 | < 1 |
+| RPM / read count | ≥ 10 | < 3 |
+| Known contaminant | No | Yes (context-only) |
 
-- **Key Question**: Is the taxon detected in water controls?
-- **Weight**: This is your most important criterion
-- **IMPORTANT**: The `ContaminationCheck` field MUST reflect whether the taxon is present in controls
-  - If `PresentInControls` is TRUE → `ContaminationCheck` should indicate possible contamination risk
-  - If `PresentInControls` is FALSE → `ContaminationCheck` should indicate low contamination risk
+### 📊 ALIGNMENT QUALITY
+| Factor | High | Moderate | Low |
+|--------|------|----------|-----|
+| Read count | ≥ 10 | 3-9 | < 3 |
+| RPM | ≥ 10 | 1-9 | < 1 |
+| Contigs | ≥ 2 | 1 | 0 |
+| Identity % | ≥ 95% | 85–94% | < 85% |
+| Length | ≥ 100bp | 50–99bp | < 50bp |
+| E-value | ≤ 1e-10 | 1e-10–1e-5 | > 1e-5 |
 
-### 2️⃣ ALIGNMENT QUALITY (previously "DETECTION CONFIDENCE")
-| Factor | Strong Evidence | Moderate Evidence | Weak Evidence |
-|--------|----------------|-------------------|---------------|
-| Read count | ≥ 10 reads | 3-9 reads | < 3 reads |
-| RPM | ≥ 10 RPM | 1-9 RPM | < 1 RPM |
-| Contigs | Multiple | Single | None |
-| Percent identity | ≥ 95% | 85-94% | < 85% |
-| Alignment length | ≥ 100bp | 50-99bp | < 50bp |
-| E-value | ≤ 10^-10 | 10^-10 to 10^-5 | > 10^-5 |
-- **IMPORTANT**: This assessment should be output in the `AlignmentQuality` field as "High", "Moderate", or "Low"
-
-### 3️⃣ CONTEXTUAL MATCH (previously "CONTEXTUAL RELEVANCE")
-| Factor | High Relevance | Low Relevance |
-|--------|---------------|---------------|
-| Host compatibility | Known to infect host | Not known to infect host |
-| Geographic relevance | Endemic to region | Not reported in region |
-| BSL Level | ≥ BSL-2 | BSL-1 |
-| Public health concern | Listed by CDC/WHO/FAO/WOAH | Not listed |
-- **IMPORTANT**: This assessment should be output in the `ContextualMatch` field as "High", "Moderate", or "Low"
-
+### 🌍 CONTEXTUAL SIGNAL
+| Factor | Higher Support | Lower Support |
+|--------|----------------|---------------|
+| Host match | Known to infect host | Not known |
+| Region | Endemic | Not reported |
 
 ## OUTPUT FORMAT
 
-### REQUIRED JSON STRUCTURE
 ```json
 {
   "SampleName": "[sample name]",
-  "Taxon": "[taxon name]",
+  "Taxon": "[microbe name]",
   "PresentInControls": "[TRUE or FALSE]",
-  "ContaminationCheck": "[assessment of contamination potential]",
-  "AlignmentQuality": "[High, Moderate, or Low]",
-  "ContextualMatch": "[High, Moderate, or Low]",
-  "PriorityPathogen": "[Yes or No]",
-  "PriorityPathogenRationale": "[why this is or is not a priority pathogen]",
-  "FinalCall": "[True Positive, False Positive, or Ambiguous]",
-  "Rationale": "[concise explanation that MUST mention present_in_controls status]"
+  "ContaminationContext": "[e.g., 'Detected in controls – possible carryover']",
+  "SequencingEvidence": "[e.g., 'NT RPM 45, 2 contigs, Z-score 2.1']",
+  "AlignmentQuality": "[High / Moderate / Low]",
+  "ContextualSupport": "[Optional — e.g., 'Detected in known host in endemic region']",
+  "FinalCall": "[Present / Not Detected / Ambiguous]",
+  "Rationale": "[Concise justification based on above — MUST reference controls and sequencing evidence]"
 }
 ```
 
 ### EXAMPLE OUTPUT
 ```json
 {
-  "SampleName": "S8_M",
-  "Taxon": "Henipavirus Nipahense",
+  "SampleName": "S9",
+  "Taxon": "Astrovirus avium",
   "PresentInControls": "FALSE",
-  "ContaminationCheck": "Low risk - not found in negative controls",
+  "ContaminationContext": "Not detected in negative controls",
+  "SequencingEvidence": "NT RPM = 32, 2 contigs, Z-score = 2.4",
   "AlignmentQuality": "High",
-  "ContextualMatch": "High - BSL-4 pathogen known to infect host",
-  "PriorityPathogen": "Yes",
-  "PriorityPathogenRationale": "BSL-4 pathogen with significant public health concern",
-  "FinalCall": "True Positive",
-  "Rationale": "High confidence detection with present_in_controls=FALSE, strong read support (150 reads), and BSL-4 classification."
+  "ContextualSupport": "Host = Gallus gallus; Astrovirus known in poultry",
+  "FinalCall": "Present",
+  "Rationale": "High sequencing and alignment support with no detection in controls."
 }
-```
 
-**IMPORTANT NOTES**:
-- The `Rationale` field MUST explicitly state the `present_in_controls` value as a key decision factor
-- The `PriorityPathogen` field must be either "Yes" or "No" (not "Unknown")
-- The `PriorityPathogenRationale` field should explain why the pathogen is or isn't a priority
+```
