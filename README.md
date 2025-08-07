@@ -6,7 +6,7 @@ GHOST (no acronym we just like the name) is a next-generation metagenomic sequen
 
 The pipeline contains 3 packages which are managed by the opensource data orchestration tool [Dagster](https://docs.dagster.io/). All packages can be executed independently or together. 
 
-1. `czid_workflow`: performs a local execution of CZID's [short-read MNGS workflow](https://github.com/chanzuckerberg/czid-workflows/blob/main/workflows/short-read-mngs/README.md).
+1. `czid_workflow`: performs a local execution of Opendream's fork of CZID's [short-read MNGS workflow](https://github.com/opendream/czid-workflows).
 - input => paired-end Illumina sequencing FASTA/Q files
 - output => taxon classifications, contigs, summary files.
 
@@ -15,6 +15,16 @@ The pipeline contains 3 packages which are managed by the opensource data orches
 - output => pathogen identifications via Virus Host DB, LLM-enhanced pathogen detections, final user-friendly summary report.
            
 3.  `blast_api`: optional Node.js service for automated BLAST confirmation of ambiguous pathogen detections.
+
+## Pipeline Workflow
+
+1. **Data Ingestion**: Monitors for new FASTQ data and ingests it into the pipeline
+2. **CZID Processing**: Processes raw reads through the CZID metagenomic pipeline
+3. **Taxonomic Classification**: Identifies and classifies potential pathogens
+4. **Reference Matching**: Compares identified taxa with virus-host reference databases
+5. **BLAST Analysis**: Performs BLAST searches on filtered contigs for confirmation
+6. **AI-Enhanced Analysis**: Uses LLMs to validate and enrich detection results
+7. **Report Generation**: Creates comprehensive reports with insights and recommendations
 
 ## Repository Structure
 
@@ -105,47 +115,11 @@ The following environment variables (.env) control the pipeline's behavior:
 ### mgs_analysis_workflow
 - `MGS_MONITORING_DIR`: Directory to monitor for new sequencing data
 - `MGS_OUTPUT_DIR`: Directory for processed outputs and reports
-
-### execution options
-- Database configuration (if using PostgreSQL)
 - `OPENAI_API_KEY`: Your OpenAI API key for LLM integration
 - `LLM_TESTING_MODE`: Set to 'true' to limit to 10 API calls. 
 - `SKIP_AI_DECISION`: Set to 'true' to skip LLM API 
 - `SKIP_REPORT_GENERATION`: Set to 'true' to skip PDF report generation
 - `SKIP_BLAST`: Set to 'true' to skip BLAST
-
-
-## Execution
-
-### Using Dagster UI
-
-1. **Start Dagster Web Server**:
-   ```bash
-   cd ghost_pipeline
-   poetry run dagster dev
-   ```
-
-2. **Access the Dagster UI**:
-   Open http://localhost:3000 in your browser
-
-3. **Launch Jobs**:
-   Navigate to the "Automation" tab and launch the czid_workflow or mgs_analysis_workflow via the sensors. When files are detected in the configured directories, they're automatically processed. 
-
-## Pipeline Workflow
-
-1. **Data Ingestion**: Monitors for new FASTQ data and ingests it into the pipeline
-2. **CZID Processing**: Processes raw reads through the CZID metagenomic pipeline
-3. **Taxonomic Classification**: Identifies and classifies potential pathogens
-4. **Reference Matching**: Compares identified taxa with virus-host reference databases
-5. **BLAST Analysis**: Performs BLAST searches on filtered contigs for confirmation
-6. **AI-Enhanced Analysis**: Uses LLMs to validate and enrich detection results
-7. **Report Generation**: Creates comprehensive reports with insights and recommendations
-
-## Outputs
-
-- **CSV Reports**: Detailed tabular data on all pathogen detections
-- **PDF Reports**: Publication-ready reports for distribution
-- **Metadata**: Execution metadata and performance metrics
 
 ## CZID Workflow Integration
 
@@ -153,9 +127,9 @@ The `czid_workflow` package provides direct integration with the Chan Zuckerberg
 
 ### Prerequisites
 
-1. **Clone the CZID Workflows Repository**:
+1. **Clone the Opendream's forked CZID Workflows Repository**:
    ```bash
-   git clone https://github.com/chanzuckerberg/czid-workflows.git
+   git clone https://github.com/opendream/czid-workflows.git
    cd czid-workflows
    ```
 
@@ -177,7 +151,26 @@ The `czid_workflow` package provides direct integration with the Chan Zuckerberg
    export CZID_WORKFLOWS_PATH=/path/to/czid-workflows
    export MINIWDL_STORAGE_DIR=/path/to/storage/directory
    ```
+## Execution
 
+### Using Dagster UI
+
+1. **Start Dagster Web Server**:
+   ```bash
+   cd ghost_pipeline
+   poetry run dagster dev
+   ```
+
+2. **Access the Dagster UI**:
+   Open http://localhost:3000 in your browser
+
+3. **Launch Jobs**:
+   Navigate to the "Automation" tab and launch the czid_workflow or mgs_analysis_workflow via the sensors. When files are detected in the configured directories, they're automatically processed.
+   - if you want to automatically start mgs_analysis_workflow after czid_workflow is finished, set this configuration in your .env file:
+     ```bash
+     MGS_MONITORING_DIR = FASTQ_OUTPUT_DIR
+     ```
+   
 ## Documentation
 
 - [Pathogen Classification Specification](docs/specifications/pathogen_classification_asset.md)
