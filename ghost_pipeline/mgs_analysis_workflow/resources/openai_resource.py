@@ -255,9 +255,15 @@ class OpenAIResource(ConfigurableResource):
     enable_caching: bool = True
     cache_ttl_hours: int = 24  # Cache responses for 24 hours
     
-    def __post_init__(self):
+    def setup_for_execution(self, context):
         """Initialize token encoding for dynamic batching and rate limiter."""
-        super().__post_init__()
+        super().setup_for_execution(context)
+        self._initialize_components()
+        return self
+    
+    def _initialize_components(self):
+        """Initialize all components (tokenizer, rate limiter, cache)."""
+        # Initialize tokenizer
         if self.enable_dynamic_batching and TIKTOKEN_AVAILABLE:
             try:
                 self._tokenizer = tiktoken.encoding_for_model(self.model)
@@ -275,6 +281,11 @@ class OpenAIResource(ConfigurableResource):
             self._response_cache = LLMResponseCache(self.cache_ttl_hours)
         else:
             self._response_cache = None
+    
+    def _ensure_initialized(self):
+        """Ensure components are initialized (lazy initialization)."""
+        if not hasattr(self, '_tokenizer'):
+            self._initialize_components()
 
     def create_client(self) -> OpenAI:
         """Create OpenAI client with configuration."""
@@ -286,10 +297,12 @@ class OpenAIResource(ConfigurableResource):
     
     def get_rate_limiter(self) -> TokenBucketRateLimiter:
         """Get the rate limiter instance."""
+        self._ensure_initialized()
         return self._rate_limiter
     
     def get_cache_stats(self) -> Dict[str, Any]:
         """Get cache statistics."""
+        self._ensure_initialized()
         if self._response_cache:
             stats = self._response_cache.get_stats()
             stats['caching_enabled'] = True
@@ -300,11 +313,13 @@ class OpenAIResource(ConfigurableResource):
     
     def clear_cache(self):
         """Clear the response cache."""
+        self._ensure_initialized()
         if self._response_cache:
             self._response_cache.cache.clear()
     
     def clear_expired_cache(self):
         """Clear expired cache entries."""
+        self._ensure_initialized()
         if self._response_cache:
             self._response_cache.clear_expired()
 
@@ -319,6 +334,8 @@ class OpenAIResource(ConfigurableResource):
         Returns:
             Dictionary with classification results
         """
+        self._ensure_initialized()
+        
         # Phase 4: Check cache first
         is_unknown_workflow = 'BLAST' in detection_data
         
@@ -407,6 +424,7 @@ Please provide your analysis in the JSON format specified in the prompt."""
         Returns:
             List of analysis results, one per detection
         """
+        self._ensure_initialized()
         client = self.create_client()
 
         # Phase 2: Dynamic batch sizing based on token count
@@ -690,6 +708,7 @@ Please provide your analysis as a JSON array where each element corresponds to t
         Returns:
             List of analysis results
         """
+        # Components should already be initialized from the calling method
         # Determine workflow type
         is_unknown_workflow = detection_batch and 'BLAST' in detection_batch[0]
         
