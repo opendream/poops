@@ -1,7 +1,6 @@
 import os
-import uuid
 from datetime import datetime
-from dagster import ConfigurableResource, EnvVar
+from dagster import ConfigurableResource, EnvVar, InitResourceContext
 
 
 class OutputDataLocationResource(ConfigurableResource):
@@ -9,18 +8,25 @@ class OutputDataLocationResource(ConfigurableResource):
     Configurable resource for output directory location, used by custom batch IOManager.
     Reads from the MGS_OUTPUT_DIR environment variable, or defaults to './processed_samples'.
     Creates a unique run subfolder for each workflow execution using the format:
-    run_yyyymmdd_uniqueid
+    run_yyyymmdd_uniqueid, where uniqueid is the first 8 characters of the Dagster run_id.
     """
 
     base_output_dir: str = EnvVar("MGS_OUTPUT_DIR").get_value(
         default="./processed_samples"
     )
     
-    def __init__(self, **kwargs):
+    def __init__(self, context: InitResourceContext = None, **kwargs):
         super().__init__(**kwargs)
-        # Generate a unique run ID when the resource is initialized
+        
         date_str = datetime.now().strftime("%Y%m%d")
-        unique_id = str(uuid.uuid4())[:8]  # Use first 8 chars of UUID
+        
+        # Use the Dagster run_id if available, otherwise fallback to a unique identifier
+        if context and context.instance and context.run_id:
+            # Use first 8 chars of the Dagster run_id
+            unique_id = context.run_id[:8]
+        else:
+            unique_id = "default"
+            
         self._run_folder = f"run_{date_str}_{unique_id}"
         self._output_dir = os.path.join(self.base_output_dir, self._run_folder)
         

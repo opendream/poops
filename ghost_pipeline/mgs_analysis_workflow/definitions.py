@@ -48,7 +48,7 @@ defs = Definitions(
     sensors=[taxonomic_sampling_detector],
     resources={
         "taxonomic_data_location": TaxonomicDataLocationResource(),
-        "output_data_location": OutputDataLocationResource.configure_at_launch(),
+        "output_data_location": OutputDataLocationResource(),
         "batch_csv_io_manager": BatchCSVIOManager(
             output_resource={"_type": "output_data_location"}
         ),
