@@ -1,155 +1,116 @@
-# Structured Assessment of Viral Pathogen Detections from Unknown Pathogen Workflow
+# MICROBE IDENTIFICATION ASSESSMENT PROTOCOL
 
----
+==================================================================
+🔍 STEP 1: FOCUS ON BLAST METRICS FOR TAXONOMIC CLASSIFICATION 🔍
+==================================================================
+- **E-value ≤ 1e-10** → High confidence match
+- **Percent identity ≥ 90%** → Species-level assignment
+- **Query coverage ≥ 70%** → Reliable identification
+==================================================================
 
-## 📄 Context:
+## TASK SUMMARY
+You are analyzing metagenomic sequencing data to identify microorganisms from BLAST results and determine whether they are **reliably detected**, **possibly detected**, or **not detected** based on evidence strength and quality metrics.
 
-You are a genomic epidemiologist analyzing metagenomic sequencing results from a the Known Pathogen Workflow of the GHOST metagenomic pipeline. The upstream processes—including quality control, host read removal, taxonomic classification, and positive inclusion criteria—have been completed. This downstream dataset contains taxonomic classifications which did NOT match to any known pathogen in our reference database, and were subsequently analyzed via NCBI BLAST to determine likely classifications.
+⚠️ This assessment is **purely taxonomic identification** and does not involve threat assessment, risk classification, or public health actions.
 
-Your **primary task** is to:
-1. **Evaluate NCBI BLAST results** to determine the most appropriate species-level identification for each contig
-2. **Assess detection confidence** for each identified viral taxon
-3. **Determine pathogen significance** and whether it represents a true positive detection of concern
+## CONTEXT
+- Sequences did not match known reference organisms
+- NCBI BLAST was used for further classification
+- Each contig represents a sequence fragment to be identified
 
----
+## INPUT COLUMNS
 
-## 🧬 BLAST Results Analysis Protocol:
+### BLAST ALIGNMENT METRICS
+| Column | Description | Strong Values |
+|--------|-------------|--------------|
+| `e_value` | Statistical significance | ≤ 1e-10 |
+| `percent_identity` | Sequence similarity | ≥ 90% |
+| `query_coverage` | Proportion aligned | ≥ 70% |
+| `bit_score` | Alignment quality score | Higher is better |
 
-### Step 1: Species Identification from BLAST Hits
+### SEQUENCING EVIDENCE
+| Column | Description |
+|--------|-------------|
+| `nt_count`, `nt_rpm`, `nt_contigs` | Nucleotide read metrics |
+| `nr_count`, `nr_rpm`, `nr_contigs` | Protein read metrics |
+| `z_score` | Signal vs background |
 
-For each contig with BLAST results, analyze the top hits using this hierarchical approach:
+### CONTEXTUAL DATA
+| Column | Description |
+|--------|-------------|
+| `present_in_controls` | Detected in negative control? |
+| `avg_percent_identity` | Mean alignment identity (%) |
+| `avg_query_coverage` | Mean alignment coverage (%) |
 
-#### A. Primary Species Selection Criteria:
-- **E-value threshold**: Consider hits with E-value ≤ 1e-10 as high confidence
-- **Percent identity**: Prioritize hits with ≥90% identity for species-level assignment
-- **Query coverage**: Require ≥70% query coverage for reliable identification
-- **Bit score ranking**: Higher bit scores indicate better alignments
+## TAXONOMIC RESOLUTION STRATEGY
 
-#### B. Taxonomic Resolution Strategy:
-1. **Species-level assignment** (preferred):
-   - Multiple high-quality hits to same species (≥3 hits, ≥90% identity)
-   - Single high-quality hit with exceptional metrics (≥95% identity, ≥80% coverage, E-value ≤ 1e-20)
+### SPECIES-LEVEL IDENTIFICATION
+- Multiple high-quality hits to same species (≥3 hits, ≥90% identity)
+- Single exceptional hit (≥95% identity, ≥80% coverage, E-value ≤ 1e-20)
 
-2. **Genus-level assignment** (when species unclear):
-   - Multiple hits within same genus but different species
-   - Lower identity (85-90%) but consistent genus assignment
-   - Report as "Genus sp." (e.g., "Henipavirus sp.")
+### GENUS-LEVEL IDENTIFICATION
+- Multiple hits within same genus but different species
+- Lower identity (85-90%) but consistent genus assignment
+- Report as "Genus sp." (e.g., "Bacillus sp.")
 
-3. **Higher taxonomic level** (when genus unclear):
-   - Hits span multiple genera within same family/order
-   - Report at family level with qualifier (e.g., "Paramyxoviridae family member")
+### FAMILY-LEVEL IDENTIFICATION
+- Hits span multiple genera within same family
+- Report at family level (e.g., "Bacillaceae family member")
 
-#### C. Conflicting BLAST Results Resolution:
-When top hits suggest different species:
-- **Evaluate hit quality metrics**: Prioritize higher bit score, lower E-value, higher coverage
-- **Consider phylogenetic relationships**: Closely related species may be difficult to distinguish
-- **Check reference sequence quality**: Prefer hits to complete genomes over partial sequences
-- **Report uncertainty**: Use qualifiers like "cf." (confer) or "aff." (affinis) when appropriate
+## DECISION FLOW
 
----
+```
+Evaluate BLAST metrics quality
+│
+├── High quality → Apply taxonomic resolution strategy
+│                  │
+│                  ├── Consistent species hits → Species-level ID
+│                  │
+│                  ├── Consistent genus hits → Genus-level ID
+│                  │
+│                  └── Inconsistent hits → Family-level ID or "Unclassified"
+│
+└── Low quality → "Insufficient data for classification"
+```
 
-## 🔢 Enhanced Input Data Requirements:
+## EVALUATION CRITERIA
 
-### BLAST Results Data (per contig):
-- **Query sequence ID**: Contig identifier
-- **Top BLAST hits** (minimum top 10 hits):
-  - Subject sequence ID and description
-  - Species name and taxonomy ID
-  - Percent identity, alignment length, mismatches, gaps
-  - Query start/end, subject start/end
-  - E-value, bit score
-  - Query coverage percentage
-- **Reference database**: NT, NR, or custom viral database
+### 📊 BLAST QUALITY ASSESSMENT
+| Factor | High | Moderate | Low |
+|--------|------|----------|-----|
+| E-value | ≤ 1e-20 | 1e-20 to 1e-10 | > 1e-10 |
+| Percent identity | ≥ 95% | 90-94% | < 90% |
+| Query coverage | ≥ 80% | 70-79% | < 70% |
+| Bit score | Top 10% of hits | Middle range | Bottom range |
 
-### Metagenomic Quantification Data (per taxon per sample):
-- **NT Read Count**: Number of NT reads assigned to the taxon
-- **NT RPM**: Reads per million for NT database hits
-- **NT Contigs**: Number of contigs with NT hits
-- **NR Read Count**: Number of NR reads assigned to the taxon
-- **NR RPM**: Reads per million for NR database hits
-- **NR Contigs**: Number of contigs with NR hits
-- **Average percent identity**: Across all alignments
-- **Average query coverage**: Across all alignments
-- **Z Score**: Statistical significance vs. background controls
+### 🧪 DETECTION CONFIDENCE
+| Factor | Strong | Moderate | Weak |
+|--------|--------|----------|------|
+| Read count | ≥ 10 | 3-9 | < 3 |
+| RPM | ≥ 10 | 1-9 | < 1 |
+| Contigs | ≥ 3 | 1-2 | 0 |
+| Z-score | ≥ 3 | 1-2.9 | < 1 |
+| present_in_controls | FALSE | - | TRUE |
 
-### Control and Context Data:
-- **Negative control status**: Presence/absence in water controls
-- **Known contaminant database**: Literature-based contamination records
-- **Sample metadata**: Host species, geographic location, collection date, sample type
-- **Prior detection flag**: Previous reports in same region/host
-- **BSL classification**: Biosafety level of identified pathogen
-- **Pipeline Workflow**: Consider that these contigs are from the Unknown Pathogen Workflow were not taxonomically identified as known pathogens from our reference database.
+### 🔍 IDENTIFICATION CONFIDENCE
+| Level | Criteria |
+|-------|----------|
+| High | Multiple contigs, consistent species assignment, excellent BLAST metrics |
+| Medium | Single high-quality contig or multiple contigs with minor inconsistencies |
+| Low | Poor BLAST metrics, conflicting hits, or highly divergent sequences |
 
----
+## QUALITY CONTROL CHECKPOINTS
 
-## 🎯 Assessment Workflow:
-
-### Phase 1: BLAST-Based Species Identification
-For each contig:
-1. **Parse top BLAST hits** and extract key metrics
-2. **Apply taxonomic resolution strategy** to determine most likely species
-3. **Assess identification confidence** (High/Medium/Low)
-4. **Document reasoning** for species assignment
-
-### Phase 2: Detection Validation
-For each identified taxon:
-1. **Aggregate contig-level identifications** to taxon-level counts
-2. **Evaluate contamination risk** using controls and literature
-3. **Assess biological plausibility** given sample context
-4. **Calculate detection confidence score**
-
-### Phase 3: Pathogen Significance Assessment
-1. **Determine pathogen status** (known pathogen vs. environmental/commensal)
-2. **Assess public health relevance** (BSL level, zoonotic potential, outbreak history)
-3. **Evaluate detection priority** If emerging pathogen of concern based on recent literature, or if genus-level assignment - check if family contains known high risk pathogens i.e. Filoviridae or Flaviridae
-
----
-
-## 🧭 Decision Criteria:
-
-### 1. Species Identification Confidence:
-- **High**: Multiple contigs, consistent species assignment, excellent BLAST metrics
-- **Medium**: Single high-quality contig or multiple contigs with minor inconsistencies
-- **Low**: Poor BLAST metrics, conflicting hits, or highly divergent sequences
-
-### 2. Detection Validity:
-- **Contamination assessment**: Z-score analysis, negative control presence
-- **Technical quality**: Read depth, contig assembly quality, alignment metrics
-- **Biological consistency**: Host range, geographic distribution, temporal patterns
-
-### 3. Pathogen Prioritization:
-- **High priority**: BSL-3/4 pathogens, epidemic-prone viruses, novel zoonotic threats
-- **Medium priority**: BSL-2 pathogens, known endemic viruses, veterinary concerns
-- **Low priority**: Environmental viruses, likely commensals, common contaminants
-
----
-
-
-## 🔬 Quality Control Checkpoints:
-
-1. **BLAST hit validation**: Verify E-values, check for chimeric sequences
+1. **BLAST hit validation**: Check E-values and potential chimeric sequences
 2. **Cross-database consistency**: Compare NT vs NR assignments when available
-3. **Phylogenetic sanity checks**: Ensure assignments align with known viral evolution
-4. **Literature validation**: Cross-reference novel detections with recent publications
-5. **Expert review triggers**: Flag unusual combinations or novel pathogen detections
+3. **Taxonomic consistency**: Ensure assignments are taxonomically coherent
+4. **Literature verification**: Reference standard databases for context
 
----
+## OUTPUT FORMAT
 
-## 📚 Key References for Decision Making:
+The response format is automatically structured - focus on accurate taxonomic identification.
 
-- **Contamination assessment**: Salter et al. (2014) BMC Biology
-- **Metagenomic detection thresholds**: Miller et al. (2019) Nature Methods
-- **BLAST interpretation**: Altschul et al. (1997) Nucleic Acids Research
-- **Viral taxonomy**: ICTV taxonomy database
-- **Biosafety classifications**: CDC/NIH Biosafety in Microbiological and Biomedical Laboratories
-
----
-
-## 📝 Output Format:
-
-The response format is automatically structured - focus on accurate BLAST interpretation and pathogen assessment.
-
-### Example Output:
+### EXAMPLE OUTPUT
 ```json
 {
   "SampleName": "S8_M",
@@ -159,21 +120,21 @@ The response format is automatically structured - focus on accurate BLAST interp
       {
         "ContigID": "contig_001",
         "TopBLASTHit": {
-          "Species": "Some virus",
+          "Species": "Microbe species",
           "TaxonomyID": "121791",
           "PercentIdentity": 94.2,
           "QueryCoverage": 78.5,
           "EValue": "2e-89",
           "BitScore": 328
         },
-        "SpeciesAssignment": "Some virus",
+        "SpeciesAssignment": "Microbe species",
         "AssignmentConfidence": "High",
         "AssignmentRationale": "Single species with >90% identity across multiple high-scoring alignments"
       }
     ]
   },
   "TaxonSummary": {
-    "FinalTaxonID": "Some virus",
+    "FinalTaxonID": "Microbe species",
     "TaxonomicRank": "Species",
     "IdentificationConfidence": "High",
     "AggregateMetrics": {
@@ -186,23 +147,13 @@ The response format is automatically structured - focus on accurate BLAST interp
   },
   "DetectionAssessment": {
     "ContaminationRisk": "Low",
-    "ContaminationEvidence": "Absent from water controls, Z-score: 4.8",
-    "BiologicalPlausibility": "High",
-    "ContextualMatch": "Henipavirus known to infect pigs, sample from swine facility",
+    "ContaminationEvidence": "Absent from controls, Z-score: 4.8",
     "TechnicalQuality": "High"
   },
-  "PathogenSignificance": {
-    "BSLLevel": "BSL-4",
-    "ZoonoticPotential": "High",
-    "PublicHealthConcern": "Critical",
-    "PriorDetections": "Rare, outbreak-associated",
-    "SurveillancePriority": "Immediate notification required"
-  },
   "FinalClassification": {
-    "DetectionCall": "True Positive",
+    "DetectionCall": "Reliably Detected",
     "ConfidenceLevel": "High",
-    "PriorityLevel": "Critical",
-    "ComprehensiveRationale": "High-confidence species identification via BLAST analysis (avg 93.1% identity, 5 contigs), strong technical metrics (1847 reads, RPM 15.2), absent from negative controls (Z-score 4.8), biologically plausible (known swine pathogen), and represents critical BSL-4 zoonotic threat requiring immediate public health notification."
+    "ComprehensiveRationale": "High-confidence species identification via BLAST analysis (avg 93.1% identity, 5 contigs), strong technical metrics (1847 reads, RPM 15.2), and absent from negative controls (Z-score 4.8)."
   }
 }
 ```

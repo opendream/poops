@@ -6,6 +6,8 @@ from .common_contaminants import (
     COMMON_CONTAMINANT_TAXA,
     CONTAMINANT_GENERA,
     PHAGE_KEYWORDS,
-    COMMON_PHAGE_HOSTS,
-    is_known_contaminant
+    PHAGE_FAMILIES_TAXIDS,
+    PHAGE_TAXIDS,
+    is_known_contaminant,
+    check_is_phage
 )

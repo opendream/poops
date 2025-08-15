@@ -184,8 +184,19 @@ def convert_blast_results_to_dataframe(blast_results: dict, context: AssetExecut
     
     # Create a mask for results that are NOT contaminants (ones we want to keep)
     try:
+        from ..resources.common_contaminants import is_known_contaminant
+        
         non_contaminant_mask = ~df.apply(
-            lambda row: is_known_contaminant(row.get('subject_tax_id'), row.get('subject_sci_name', '')), 
+            lambda row: is_known_contaminant(
+                row.get('subject_tax_id'),
+                row.get('subject_sci_name', ''),
+                # Create mini-lineage dict if we have taxonomic info
+                {
+                    'family_name': row.get('subject_family_name', ''),
+                    'genus_name': row.get('subject_genus_name', ''),
+                    'family_taxid': row.get('subject_family_taxid', None)
+                } if 'subject_family_name' in df.columns else None
+            ), 
             axis=1
         )
         

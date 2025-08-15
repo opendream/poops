@@ -53,7 +53,12 @@ def filter_contigs_unknown(
     # Get input directory path
     input_dir = context.resources.taxonomic_data_location.get_directory_path()
     partition_key = context.partition_key
-    batch_dir = os.path.join(input_dir, partition_key)
+    
+    # Check if partition_key is the base directory name - this means we're processing files directly from input_dir
+    if partition_key == os.path.basename(input_dir):
+        batch_dir = input_dir
+    else:
+        batch_dir = os.path.join(input_dir, partition_key)
 
     if not os.path.exists(batch_dir):
         context.log.error(f"Batch directory not found: {batch_dir}")

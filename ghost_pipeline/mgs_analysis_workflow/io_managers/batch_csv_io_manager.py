@@ -19,8 +19,11 @@ class BatchCSVIOManager(ConfigurableIOManager):
         partition_key = context.asset_partition_key
         asset_name = context.asset_key.path[-1]
         base_dir = self.output_resource.output_dir
+        
         if partition_key is None:
             raise ValueError("Partition key is required for batch output management.")
+            
+        # For all assets, create them in their own subdirectories based on partition key
         return os.path.join(base_dir, partition_key, f"{asset_name}.csv")
 
     def handle_output(self, context: OutputContext, obj):

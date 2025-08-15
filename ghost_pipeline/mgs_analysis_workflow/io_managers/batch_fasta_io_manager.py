@@ -18,6 +18,8 @@ class BatchFastaIOManager(ConfigurableIOManager):
         base_dir = self.output_resource.output_dir
         if partition_key is None:
             raise ValueError("Partition key is required for batch output management.")
+            
+        # For all partitions, create them in their own subdirectories
         partition_dir = os.path.join(base_dir, partition_key)
         return partition_dir
 
