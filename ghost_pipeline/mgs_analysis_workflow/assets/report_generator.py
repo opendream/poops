@@ -24,7 +24,7 @@ SKIP_REPORT_GENERATION = os.getenv("SKIP_REPORT_GENERATION", "false").lower() ==
     partitions_def=batch_partitions,
     io_manager_key="batch_csv_io_manager",  # Using existing CSV IO manager for simplicity
     description="Generates a markdown report from AI decision results and converts to PDF",
-    required_resource_keys={"openai_client", "report_config"}
+    required_resource_keys={"openai_client", "report_config", "output_data_location"}
 )
 def report_generator(
     context: AssetExecutionContext,
@@ -758,6 +758,7 @@ def render_markdown_template(template_content: str, data: Dict[str, Any]) -> str
 def get_output_directory(context: AssetExecutionContext) -> Tuple[str, str]:
     """
     Get the output directory from environment variables with proper fallbacks.
+    Also incorporates the unique run folder when available from resources.
 
     Args:
         context: Dagster execution context for logging
@@ -766,19 +767,39 @@ def get_output_directory(context: AssetExecutionContext) -> Tuple[str, str]:
         A tuple of (output_dir, reports_dir) paths
     """
     # Get reports directory from environment variable with fallback
-    reports_dir = os.environ.get("MGS_REPORTS_DIR")
-    if not reports_dir:
+    base_reports_dir = os.environ.get("MGS_REPORTS_DIR")
+    if not base_reports_dir:
         context.log.warning("MGS_REPORTS_DIR environment variable not set. Using default './reports' directory.")
-        reports_dir = "./reports"
-
-    # Log the reports directory being used
-    context.log.info(f"Using reports directory from MGS_REPORTS_DIR: {reports_dir}")
+        base_reports_dir = "./reports"
+        
+    # Check if the output_data_location resource is available to get the run folder
+    run_folder = None
+    try:
+        # Try to get the run_id from the output_data_location resource if available
+        if hasattr(context.resources, 'output_data_location') and hasattr(context.resources.output_data_location, 'run_id'):
+            run_folder = context.resources.output_data_location.run_id
+            context.log.info(f"Using run folder from resource: {run_folder}")
+    except Exception as e:
+        context.log.warning(f"Could not access run_id from output_data_location resource: {str(e)}")
+    
+    # If we have a run folder, use it; otherwise, use a datetime-based one
+    if not run_folder:
+        # Generate a run folder based on current timestamp if not available from resource
+        date_str = datetime.now().strftime("%Y%m%d")
+        import uuid
+        unique_id = str(uuid.uuid4())[:8]  # Use first 8 chars of UUID
+        run_folder = f"run_{date_str}_{unique_id}"
+        context.log.info(f"Generated new run folder: {run_folder}")
+        
+    # Construct the full reports directory path with the run folder
+    reports_dir = os.path.join(base_reports_dir, run_folder)
+    context.log.info(f"Using reports directory: {reports_dir}")
 
     # Create the reports directory if it doesn't exist
     os.makedirs(reports_dir, exist_ok=True)
 
-    # Return both the reports dir and its parent as the output dir
-    output_dir = os.path.dirname(reports_dir) if os.path.dirname(reports_dir) else "."
+    # Return both the reports dir and its parent (base reports dir) as the output dir
+    output_dir = base_reports_dir
     
     return output_dir, reports_dir
 
