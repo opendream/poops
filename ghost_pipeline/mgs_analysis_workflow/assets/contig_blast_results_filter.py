@@ -177,7 +177,7 @@ def filter_by_taxid_changes_and_specificity(df: pd.DataFrame, context: AssetExec
 
 def filter_phages(df: pd.DataFrame, context: AssetExecutionContext) -> pd.DataFrame:
     """
-    Filter out phage sequences from BLAST results.
+    Filter out phage sequences from BLAST results using enhanced phage detection.
     
     Args:
         df: DataFrame with BLAST results
@@ -186,27 +186,32 @@ def filter_phages(df: pd.DataFrame, context: AssetExecutionContext) -> pd.DataFr
     Returns:
         DataFrame with phage sequences removed
     """
+    from ..resources.common_contaminants import check_is_phage
+    
     initial_count = len(df)
     
-    # Common phage identifiers in scientific names
-    phage_keywords = [
-        'phage', 'bacteriophage', 'virophage', 'cyanophage', 'mycobacteriophage',
-        'coliphage', 'lambdoid', 'siphoviridae', 'myoviridae', 'podoviridae',
-        'microviridae', 'corticoviridae', 'tectiviridae', 'leviviridae',
-        'cystoviridae', 'inoviridae', 'plasmaviridae', 'rudiviridae'
-    ]
-    
-    # Create a mask for non-phage sequences
-    # Check if scientific_name contains any phage keywords (case insensitive)
-    if 'scientific_name' in df.columns:
-        phage_pattern = '|'.join(phage_keywords)
-        phage_mask = df['scientific_name'].str.contains(phage_pattern, case=False, na=False)
+    # Apply enhanced phage detection to each row
+    if 'tax_id' in df.columns and 'scientific_name' in df.columns:
+        # Create a mask for sequences that ARE phages (will be filtered out)
+        phage_mask = df.apply(
+            lambda row: check_is_phage(
+                row.get('tax_id'), 
+                row.get('scientific_name', ''),
+                # Create mini-lineage dict if we have taxonomic info
+                {
+                    'family_name': row.get('family_name', ''),
+                    'genus_name': row.get('genus_name', ''),
+                    'family_taxid': row.get('family_taxid', None)
+                } if 'family_name' in df.columns else None
+            ),
+            axis=1
+        )
         
         # Keep only non-phage sequences
         filtered_df = df[~phage_mask].copy()
         
         removed_count = initial_count - len(filtered_df)
-        context.log.info(f"Removed {removed_count} phage sequences from BLAST results")
+        context.log.info(f"Removed {removed_count} phage sequences from BLAST results using enhanced detection")
         
         if removed_count > 0:
             # Log some examples of removed phages
@@ -214,7 +219,7 @@ def filter_phages(df: pd.DataFrame, context: AssetExecutionContext) -> pd.DataFr
             for _, row in removed_examples.iterrows():
                 context.log.info(f"  Removed phage: {row['scientific_name']} (tax_id: {row['tax_id']})")
     else:
-        context.log.warning("No 'scientific_name' column found in BLAST results, skipping phage filtering")
+        context.log.warning("Required columns missing in BLAST results, skipping phage filtering")
         filtered_df = df.copy()
     
     return filtered_df
@@ -388,7 +393,7 @@ def remove_redundant_matches(df: pd.DataFrame, context: AssetExecutionContext) -
 
 def filter_known_contaminants(df: pd.DataFrame, context: AssetExecutionContext) -> pd.DataFrame:
     """
-    Filter out known laboratory contaminants and phages.
+    Filter out known laboratory contaminants using enhanced detection.
     
     Args:
         df: DataFrame with BLAST results
@@ -397,11 +402,22 @@ def filter_known_contaminants(df: pd.DataFrame, context: AssetExecutionContext) 
     Returns:
         DataFrame with contaminants removed
     """
+    from ..resources.common_contaminants import is_known_contaminant
+    
     initial_count = len(df)
     
     # Create a mask for non-contaminants (ones we want to keep)
     non_contaminant_mask = ~df.apply(
-        lambda row: is_known_contaminant(int(row['tax_id']), row['scientific_name']), 
+        lambda row: is_known_contaminant(
+            row.get('tax_id'),
+            row.get('scientific_name', ''),
+            # Create mini-lineage dict if we have taxonomic info
+            {
+                'family_name': row.get('family_name', ''),
+                'genus_name': row.get('genus_name', ''),
+                'family_taxid': row.get('family_taxid', None)
+            } if 'family_name' in df.columns else None
+        ), 
         axis=1
     )
     

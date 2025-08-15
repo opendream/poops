@@ -11,6 +11,22 @@ References:
 - Roux et al. (2017) "Benchmarking viromics: an in silico evaluation of metagenome-enabled estimates of viral community composition and diversity"
 """
 
+# Phage families tax IDs
+PHAGE_FAMILIES_TAXIDS = [
+    10472, 10474, 10477, 10656, 10659, 10662, 10699, 10744, 10841, 10860,
+    10877, 11989, 157897, 292638, 324686, 423358, 573053, 1232737
+]
+
+# Phage taxon IDs
+PHAGE_TAXIDS = [
+    10680, 10696, 10765, 12340, 12366, 12371, 12374, 12375, 12386, 12388, 12392, 
+    12403, 12404, 12405, 12408, 12409, 12412, 12420, 12424, 12425, 12427, 28368, 
+    31505, 31760, 33768, 33769, 33771, 36342, 37953, 38018, 39425, 41669, 42171, 
+    42172, 42173, 45331, 45332, 45441, 48224, 54392, 57476, 60457, 63117, 65388, 
+    73492, 75590, 76262, 77920, 86065, 100637, 100638, 100639, 100640, 103371, 
+    105686
+]
+
 # Dictionary mapping taxonomy IDs to organism names for known contaminants
 COMMON_CONTAMINANT_TAXA = {
     # Common lab/reagent contaminants (bacterial)
@@ -85,21 +101,81 @@ CONTAMINANT_GENERA = [
     'stenotrophomonas', 'streptococcus', 'caudoviricetes'
 ]
 
-PHAGE_KEYWORDS = ['phage', 'bacteriophage']
-
-COMMON_PHAGE_HOSTS = [
-    'escherichia', 'enterobacteria', 'staphylococcus', 
-    'pseudomonas', 'bacillus', 'lactococcus', 'streptococcus'
-]
+PHAGE_KEYWORDS = ['phage', 'bacteriophage', 'virophage', 'cyanophage', 'mycobacteriophage', 
+              'viridae', 'virus', 'lambdoid', 'siphoviridae', 'myoviridae', 'podoviridae', 
+              'microviridae', 'corticoviridae', 'tectiviridae', 'leviviridae', 'cystoviridae', 
+              'inoviridae', 'plasmaviridae', 'rudiviridae']
 
 
-def is_known_contaminant(tax_id, taxon_name: str) -> bool:
+def check_is_phage(taxid: int, taxon_name: str, lineage: dict = None) -> bool:
+    """
+    Check if a taxon is a phage based on its taxonomy ID and name.
+    
+    Args:
+        taxid: The taxonomy ID to check
+        taxon_name: Scientific name of the organism
+        lineage: Optional lineage dictionary with additional taxonomic information
+        
+    Returns:
+        Boolean indicating whether this is a phage
+    """
+    # Ensure we have an integer taxid for comparison
+    try:
+        taxid = int(taxid) if taxid else None
+    except (ValueError, TypeError):
+        taxid = None
+    
+    # Check if the taxid is directly in the phage taxids list
+    if taxid and taxid in PHAGE_TAXIDS:
+        return True
+    
+    # Convert name to lowercase for case-insensitive checking
+    name_lower = taxon_name.lower() if taxon_name else ""
+    
+    # Check for phage keywords in the name
+    if any(keyword in name_lower for keyword in PHAGE_KEYWORDS):
+        return True
+    
+    # Check lineage information if provided
+    if lineage and isinstance(lineage, dict):
+        names_to_check = []
+        
+        # Collect all available name fields from lineage
+        for field in ['name', 'species_name', 'genus_name']:
+            if field in lineage and lineage[field]:
+                names_to_check.append(str(lineage[field]).lower())
+        
+        # Also check specific taxonomic level names
+        for level in ['species', 'genus', 'family', 'order', 'class', 'phylum', 'kingdom', 'superkingdom']:
+            name_key = f"{level}_name"
+            if name_key in lineage and lineage[name_key]:
+                names_to_check.append(str(lineage[name_key]).lower())
+        
+        # Check all collected names for phage keywords
+        if any(any(keyword in name for keyword in PHAGE_KEYWORDS) for name in names_to_check):
+            return True
+        
+        # Check family taxid
+        family_taxid = lineage.get('family_taxid')
+        if family_taxid:
+            try:
+                family_taxid = int(family_taxid)
+                if family_taxid in PHAGE_FAMILIES_TAXIDS:
+                    return True
+            except (ValueError, TypeError):
+                pass
+    
+    return False
+
+
+def is_known_contaminant(tax_id, taxon_name: str, lineage: dict = None) -> bool:
     """
     Check if a taxon is a known laboratory contaminant or phage.
     
     Args:
         tax_id: NCBI taxonomy ID (can be int or str)
         taxon_name: Scientific name of the organism
+        lineage: Optional lineage dictionary with additional taxonomic information
         
     Returns:
         True if the taxon is a known contaminant, False otherwise
@@ -118,14 +194,12 @@ def is_known_contaminant(tax_id, taxon_name: str) -> bool:
         # If tax_id can't be converted to int, just continue with name-based checks
         pass
     
-    # Check common name patterns for contaminants (case-insensitive)
-    lower_name = taxon_name.lower()
+    # Check if it's a phage using the enhanced phage detection
+    if check_is_phage(tax_id, taxon_name, lineage):
+        return True
     
-    # Check for common phage keywords
-    if any(keyword in lower_name for keyword in PHAGE_KEYWORDS):
-        # Further check if it's a known environmental or lab phage
-        if any(host in lower_name for host in COMMON_PHAGE_HOSTS):
-            return True
+    # Check common name patterns for contaminants (case-insensitive)
+    lower_name = taxon_name.lower() if taxon_name else ""
     
     # Check for common contaminant genera
     for genus in CONTAMINANT_GENERA:
