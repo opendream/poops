@@ -90,19 +90,7 @@ present_in_controls = TRUE?
 
 ## OUTPUT FORMAT
 
-```json
-{
-  "SampleName": "[sample name]",
-  "Taxon": "[microbe name]",
-  "PresentInControls": "[TRUE or FALSE]",
-  "ContaminationContext": "[e.g., 'Detected in controls – possible carryover']",
-  "SequencingEvidence": "[e.g., 'NT RPM 45, 2 contigs, Z-score 2.1']",
-  "AlignmentQuality": "[High / Moderate / Low]",
-  "ContextualSupport": "[Optional — e.g., 'Detected in known host in endemic region']",
-  "FinalCall": "[Present / Not Detected / Ambiguous]",
-  "Rationale": "[Concise justification based on above — MUST reference controls and sequencing evidence]"
-}
-```
+The response format is automatically structured - focus on accurate scientific assessment.
 
 ### EXAMPLE OUTPUT
 ```json
@@ -117,5 +105,4 @@ present_in_controls = TRUE?
   "FinalCall": "Present",
   "Rationale": "High sequencing and alignment support with no detection in controls."
 }
-
 ```

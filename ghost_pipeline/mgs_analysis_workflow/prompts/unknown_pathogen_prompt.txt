@@ -145,8 +145,11 @@ For each identified taxon:
 
 ---
 
-## 📝 Enhanced Output Format:
+## 📝 Output Format:
 
+The response format is automatically structured - focus on accurate BLAST interpretation and pathogen assessment.
+
+### Example Output:
 ```json
 {
   "SampleName": "S8_M",

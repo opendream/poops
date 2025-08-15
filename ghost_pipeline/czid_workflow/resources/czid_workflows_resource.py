@@ -28,6 +28,11 @@ class CzidWorkflowsResource(ConfigurableResource):
         description="Storage directory for miniwdl cache and working files",
         default=os.getenv("MINIWDL_STORAGE_DIR", "./storage/miniwdl")
     )
+
+    miniwdl_input_file: str = Field(
+        description="Path to the miniwdl input file, relative to czid_workflows_path",
+        default=os.getenv("MINIWDL_INPUT_FILE", "workflows/short-read-mngs/test/local_test_viral.yml")
+    )
     
     timeout_seconds: int = Field(
         description="Timeout in seconds for miniwdl execution",
@@ -113,10 +118,10 @@ class CzidWorkflowsResource(ConfigurableResource):
         # Build miniwdl command
         miniwdl_path = os.path.join(self.czid_workflows_path, ".venv", "bin", "miniwdl")
         wdl_file = os.path.join(self.czid_workflows_path, "workflows", workflow_type, "local_driver.wdl")
-        test_config = os.path.join(self.czid_workflows_path, "workflows", workflow_type, "test", "local_test_viral.yml")
+        input_file = os.path.join(self.czid_workflows_path, self.miniwdl_input_file)
         
         # Validate required files exist
-        for required_file, name in [(miniwdl_path, "miniwdl"), (wdl_file, "WDL file"), (test_config, "test config")]:
+        for required_file, name in [(miniwdl_path, "miniwdl"), (wdl_file, "WDL file"), (input_file, "input file")]:
             if not os.path.exists(required_file):
                 return {
                     "status": "error",
@@ -134,7 +139,7 @@ class CzidWorkflowsResource(ConfigurableResource):
             f"docker_image_id=czid-{workflow_type}",
             f"fastqs_0={fastq_r1}",
             f"fastqs_1={fastq_r2}",
-            "-i", test_config,
+            "-i", input_file,
             "-d", output_dir
         ]
         
@@ -393,10 +398,10 @@ class CzidWorkflowsResource(ConfigurableResource):
         workflow_types = ["short-read-mngs", "consensus-genome"]
         for workflow_type in workflow_types:
             wdl_file = os.path.join(self.czid_workflows_path, "workflows", workflow_type, "local_driver.wdl")
-            test_config = os.path.join(self.czid_workflows_path, "workflows", workflow_type, "test", "local_test_viral.yml")
-            
             diagnostics[f"{workflow_type}_wdl_exists"] = str(os.path.exists(wdl_file))
-            diagnostics[f"{workflow_type}_config_exists"] = str(os.path.exists(test_config))
+
+        input_file = os.path.join(self.czid_workflows_path, self.miniwdl_input_file)
+        diagnostics["input_file_exists"] = str(os.path.exists(input_file))
         
         # Check Docker
         try:
