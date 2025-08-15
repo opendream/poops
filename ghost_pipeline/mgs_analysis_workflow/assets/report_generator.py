@@ -765,19 +765,21 @@ def get_output_directory(context: AssetExecutionContext) -> Tuple[str, str]:
     Returns:
         A tuple of (output_dir, reports_dir) paths
     """
-    # Get output directory from environment variable with fallback
-    output_dir = os.environ.get("SAMPLING_OUTPUT_DIR")
-    if not output_dir:
-        context.log.warning("SAMPLING_OUTPUT_DIR environment variable not set. Using default './processed_samples' directory.")
-        output_dir = "./processed_samples"
+    # Get reports directory from environment variable with fallback
+    reports_dir = os.environ.get("MGS_REPORTS_DIR")
+    if not reports_dir:
+        context.log.warning("MGS_REPORTS_DIR environment variable not set. Using default './reports' directory.")
+        reports_dir = "./reports"
 
-    # Log the output directory being used
-    context.log.info(f"Using output directory from SAMPLING_OUTPUT_DIR: {output_dir}")
+    # Log the reports directory being used
+    context.log.info(f"Using reports directory from MGS_REPORTS_DIR: {reports_dir}")
 
-    # For reports, use a specific 'reports' subdirectory in the output directory
-    reports_dir = os.path.join(output_dir, "reports")
+    # Create the reports directory if it doesn't exist
     os.makedirs(reports_dir, exist_ok=True)
 
+    # Return both the reports dir and its parent as the output dir
+    output_dir = os.path.dirname(reports_dir) if os.path.dirname(reports_dir) else "."
+    
     return output_dir, reports_dir
 
 
