@@ -16,6 +16,7 @@ class BatchCSVIOManager(ConfigurableIOManager):
     output_resource: OutputDataLocationResource
 
     def _get_path(self, context: Union[OutputContext, InputContext]) -> str:
+        # We still need partition_key for validation, but won't use it in the path
         partition_key = context.asset_partition_key
         asset_name = context.asset_key.path[-1]
         base_dir = self.output_resource.output_dir
@@ -23,8 +24,8 @@ class BatchCSVIOManager(ConfigurableIOManager):
         if partition_key is None:
             raise ValueError("Partition key is required for batch output management.")
             
-        # For all assets, create them in their own subdirectories based on partition key
-        return os.path.join(base_dir, partition_key, f"{asset_name}.csv")
+        # Store files directly in the output directory without partition subfolder
+        return os.path.join(base_dir, f"{asset_name}.csv")
 
     def handle_output(self, context: OutputContext, obj):
         file_path = self._get_path(context)

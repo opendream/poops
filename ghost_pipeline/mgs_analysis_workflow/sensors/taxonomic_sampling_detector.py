@@ -37,8 +37,8 @@ def taxonomic_sampling_detector(
     # If relevant files are directly in the monitoring directory, use it as a single batch
     if has_csv_files or has_fasta_files:
         context.log.info("Found relevant files directly in monitoring directory")
-        # Use the directory name as the batch name
-        dir_name = os.path.basename(monitoring_dir)
+        # Use "direct" as the batch name instead of the directory name to avoid confusion
+        dir_name = "direct"  # Use a fixed name instead of os.path.basename(monitoring_dir)
         sampling_dirs = [dir_name]
         # Store the monitoring directory itself for processing
         direct_processing = True
