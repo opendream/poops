@@ -11,12 +11,15 @@ class OutputDataLocationResource(ConfigurableResource):
     run_yyyymmdd_uniqueid, where uniqueid is the first 8 characters of the Dagster run_id.
     """
 
-    base_output_dir: str = EnvVar("MGS_OUTPUT_DIR").get_value(
-        default="./processed_samples"
-    )
+    # Retrieve the environment variable without providing a default
+    base_output_dir: str = EnvVar("MGS_OUTPUT_DIR").get_value()
     
     def __init__(self, context: InitResourceContext = None, **kwargs):
         super().__init__(**kwargs)
+        
+        # Verify that the output directory exists
+        if not os.path.exists(self.base_output_dir):
+            raise ValueError(f"Output directory specified in MGS_OUTPUT_DIR environment variable does not exist: {self.base_output_dir}")
         
         date_str = datetime.now().strftime("%Y%m%d")
         
