@@ -24,7 +24,7 @@ class BatchCSVIOManager(ConfigurableIOManager):
         if partition_key is None:
             raise ValueError("Partition key is required for batch output management.")
             
-        # Store files directly in the output directory without partition subfolder
+        # Store files directly in the output directory without any subdirectories
         return os.path.join(base_dir, f"{asset_name}.csv")
 
     def handle_output(self, context: OutputContext, obj):
