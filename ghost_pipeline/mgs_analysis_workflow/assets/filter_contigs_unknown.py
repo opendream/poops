@@ -50,18 +50,14 @@ def filter_contigs_unknown(
         context.log.warning("No filtered unknown pathogen data available")
         return {}
 
-    # Get input directory path
+    # Get input directory path - this should be the base directory for all input files
     input_dir = context.resources.taxonomic_data_location.get_directory_path()
-    partition_key = context.partition_key
     
-    # Check if partition_key is the base directory name - this means we're processing files directly from input_dir
-    if partition_key == os.path.basename(input_dir):
-        batch_dir = input_dir
-    else:
-        batch_dir = os.path.join(input_dir, partition_key)
-
+    # Use the input directory directly without adding any partition-based subdirectories
+    batch_dir = input_dir
+    
     if not os.path.exists(batch_dir):
-        context.log.error(f"Batch directory not found: {batch_dir}")
+        context.log.error(f"Input directory not found: {batch_dir}")
         return {}
 
     # Group tax_ids by sample_name from F1

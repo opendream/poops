@@ -3,7 +3,11 @@ import pandas as pd
 from dagster import AssetExecutionContext, asset
 
 from ..partitions import batch_partitions
-from ..resources.common_contaminants import is_known_contaminant
+from ..resources.common_contaminants import (
+    is_known_contaminant, 
+    filter_contaminants_from_dataframe,
+    get_contaminants_from_dataframe
+)
 from .pathogen_classification import pathogen_classification_asset
 
 # Feature flags for testing
@@ -78,20 +82,28 @@ def filter_unknown_pathogens(
     context.log.info(f"  Total unknown pathogens: {total_records}")
     context.log.info(f"  Records meeting threshold criteria: {threshold_filtered_records} ({threshold_filter_rate:.1f}%)")
     
-    # Filter out known contaminants and phages
+        # Filter out known contaminants and phages using the improved taxid-based filter
     if not filtered_data.empty:
-        # Create mask for non-contaminants (ones we want to keep)
-        non_contaminant_mask = ~filtered_data.apply(
-            lambda row: is_known_contaminant(row['tax_id'], row['name']), 
-            axis=1
+        # Get identified contaminants before filtering - pass context for proper logging
+        contaminants_data = get_contaminants_from_dataframe(
+            filtered_data, taxid_col='tax_id', name_col='name', context=context
         )
         
         # Count contaminants being removed
-        contaminants_removed = filtered_data[~non_contaminant_mask].copy()
+        contaminants_removed = contaminants_data[contaminants_data['is_contaminant']].copy()
         contaminant_count = len(contaminants_removed)
         
-        # Apply the filter
-        filtered_data = filtered_data[non_contaminant_mask]
+        # Log the contaminants being removed for inspection
+        if contaminant_count > 0:
+            # Use debug level for detailed contaminant information
+            context.log.debug("Contaminants being removed:")
+            for _, row in contaminants_removed.iterrows():
+                context.log.debug(f"  Removing: tax_id={row['tax_id']}, name={row['name']}")
+        
+        # Apply the filter to remove contaminants - pass context for proper logging
+        filtered_data = filter_contaminants_from_dataframe(
+            filtered_data, taxid_col='tax_id', name_col='name', context=context
+        )
         
         # Log contaminant filtering statistics
         contaminant_filter_rate = (contaminant_count / threshold_filtered_records * 100) if threshold_filtered_records > 0 else 0
@@ -102,7 +114,7 @@ def filter_unknown_pathogens(
             context.log.info("Sample removed contaminants:")
             sample_contaminants = contaminants_removed[['tax_id', 'name']].head(5)
             for _, row in sample_contaminants.iterrows():
-                context.log.info(f"  {row['name']} (tax_id: {row['tax_id']})")
+                context.log.info(f"  {row['name']} (tax_id: {row['tax_id']}")
     
     # Calculate final filtering statistics
     final_filtered_records = len(filtered_data)
